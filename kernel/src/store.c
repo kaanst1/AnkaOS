@@ -6,6 +6,7 @@
 #include "mm.h"
 #include "sched.h"
 #include "kprintf.h"
+#include "fat.h"
 
 #define SB_MAGIC     "ANKAFS01"
 #define SLOT_START   64          // ilk yuvanın başladığı sektör
@@ -174,6 +175,7 @@ void store_task(void *arg) {
     for (;;) {
         task_sleep_ms(SYNC_PERIOD_MS);
         if (sb_valid && vfs_generation() != saved_generation) store_sync();
+        if (fat_dirty()) fat_sync();
     }
 }
 

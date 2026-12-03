@@ -4,3 +4,4 @@ vendor/
 .DS_Store
 __pycache__/
 anka-disk.img
+anka-fat.img

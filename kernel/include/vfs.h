@@ -57,8 +57,11 @@ int vfs_load_tar_prefix(const void *data, uint64_t size, const char *prefix);
 uint64_t vfs_generation(void);
 // Kök hariç her şeyi siler
 void vfs_clear(void);
-// Tüm ağacı ustar arşivi olarak dışa aktarır (/tmp ve /bin hariç: geçici ve sistem dosyaları). *out heap'ten; kfree ile bırak.
+// Tüm ağacı ustar arşivi olarak dışa aktarır (/tmp, /bin ve /fat hariç). *out heap'ten; kfree ile bırak.
 int vfs_export_tar(uint8_t **out, uint64_t *size);
 
 // node, dir'in kendisi ya da altında mı?
 bool vfs_is_within(struct vnode *node, struct vnode *dir);
+
+// Her değişiklikte değişen düğümle çağrılır (FAT32 'kirli' takibi için)
+void vfs_set_change_hook(void (*hook)(struct vnode *n));

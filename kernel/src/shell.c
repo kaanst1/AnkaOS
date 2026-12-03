@@ -23,6 +23,7 @@
 #include "pci.h"
 #include "process.h"
 #include "net.h"
+#include "fat.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -599,6 +600,7 @@ static void sync_before_exit(void) {
 
 static void cmd_sync(int argc, char **argv) {
     (void)argc; (void)argv;
+    if (fat_dirty()) kprintf(fat_sync() == 0 ? "FAT32 birimi (/fat) yazıldı\n" : "FAT32 birimi yazılamadı\n");
     struct store_info si;
     store_get_info(&si);
     if (!si.disk) { kprintf("Disk yok: dosyalar kalıcı değil\n"); return; }
@@ -636,6 +638,25 @@ static void cmd_disk(int argc, char **argv) {
     kprintf("  yuva kapasitesi  "); print_size(si.slot_bytes); kprintf("\n");
     kprintf("  bu oturumda      %lu kez yazıldı\n", si.syncs);
     kprintf("  durum            %s\n", si.dirty ? "kaydedilmemiş değişiklik var" : "diskle aynı");
+}
+
+static void cmd_fat(int argc, char **argv) {
+    struct fat_info fi;
+    fat_get_info(&fi);
+    if (!fi.mounted) { kprintf("FAT32 disk bağlı değil (make run ikinci diski anka-fat.img olarak bağlar)\n"); return; }
+    if (argc >= 2 && streq(argv[1], "yaz")) {
+        int r = fat_sync();
+        kprintf(r == 0 ? "Yazıldı\n" : r == -2 ? "Sığmıyor: birim dolu\n" : "Disk hatası\n");
+        fat_get_info(&fi);
+    }
+    const struct disk_info *d = disk_get_n(fi.disk);
+    console_set_color(COLOR_PROMPT); kprintf("FAT32 birimi (/fat)\n"); console_set_color(COLOR_TEXT);
+    kprintf("  etiket      %s\n", fi.label[0] ? fi.label : "(yok)");
+    kprintf("  disk        %s (AHCI port %d)\n", d->model, d->port);
+    kprintf("  boyut       "); print_size((uint64_t)fi.clusters * fi.cluster_bytes);
+    kprintf("  (%u bayt küme)\n", fi.cluster_bytes);
+    kprintf("  kullanılan  "); print_size(fi.used_clusters * fi.cluster_bytes); kprintf("\n");
+    kprintf("  yazma       bu oturumda %lu kez, durum: %s\n", fi.syncs, fi.dirty ? "yazılmamış değişiklik var" : "diskle aynı");
 }
 
 static void cmd_lspci(int argc, char **argv) {
@@ -872,6 +893,7 @@ static const struct command commands[] = {
     { "sync",    "dosyaları şimdi diske yaz",          cmd_sync },
     { "disk",    "disk bilgisi: disk [sifirla]",       cmd_disk },
     { "lspci",   "PCI cihazları",                      cmd_lspci },
+    { "fat",     "FAT32 disk (/fat): fat [yaz]",       cmd_fat },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },
     { "dns",     "alan adı çöz: dns alan_adı",         cmd_dns },

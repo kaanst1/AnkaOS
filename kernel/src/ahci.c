@@ -74,18 +74,24 @@ struct cmd_table {
     struct prdt_entry prdt[DMA_PAGES];
 } __attribute__((packed));
 
+struct ahci_disk {
+    volatile uint8_t *regs;              // port register'ları
+    struct cmd_header *cmd_list;         // komut listesi (sadece yuva 0 kullanılıyor)
+    struct cmd_table *cmd_table;
+    uint64_t dma_phys[DMA_PAGES];
+    struct disk_info info;
+};
+
 static volatile uint8_t *abar;
-static volatile uint8_t *port_regs;
-static struct cmd_header *cmd_list;      // port'un komut listesi (sadece yuva 0 kullanılıyor)
-static struct cmd_table *cmd_table;
-static uint64_t dma_phys[DMA_PAGES];
-static struct disk_info info;
-static struct rmutex disk_mutex;
+static struct ahci_disk disks[MAX_DISKS];
+static int disk_count;
+static struct ahci_disk *cur;            // setup/run_command'ın çalıştığı disk
+static struct rmutex ahci_mutex;         // tüm aktarımlar tek kilit altında (cur ortak)
 
 static inline uint32_t hba_read(uint32_t off) { return *(volatile uint32_t *)(abar + off); }
 static inline void hba_write(uint32_t off, uint32_t v) { *(volatile uint32_t *)(abar + off) = v; }
-static inline uint32_t port_read(uint32_t off) { return *(volatile uint32_t *)(port_regs + off); }
-static inline void port_write(uint32_t off, uint32_t v) { *(volatile uint32_t *)(port_regs + off) = v; }
+static inline uint32_t port_read(uint32_t off) { return *(volatile uint32_t *)(cur->regs + off); }
+static inline void port_write(uint32_t off, uint32_t v) { *(volatile uint32_t *)(cur->regs + off) = v; }
 
 // Koşul sağlanana kadar bekle (CPU'yu diğer görevlere bırakarak); zaman aşımında false
 static bool wait_until(uint32_t off, uint32_t mask, bool set, uint64_t timeout_ms) {
@@ -117,7 +123,7 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t sectors, bool wr
 
     if (!wait_until(PX_TFD, TFD_BSY | TFD_DRQ, false, 1000)) return false;
 
-    struct cmd_table *t = cmd_table;
+    struct cmd_table *t = cur->cmd_table;
     for (size_t i = 0; i < sizeof t->cfis; i++) t->cfis[i] = 0;
     t->cfis[0] = 0x27;                  // FIS türü: Host -> Cihaz register FIS
     t->cfis[1] = 0x80;                  // "komut" biti
@@ -135,11 +141,11 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t sectors, bool wr
     for (uint32_t i = 0; i < pages; i++) {
         uint32_t chunk = bytes - i * PAGE_SIZE < PAGE_SIZE ? bytes - i * PAGE_SIZE : PAGE_SIZE;
         t->prdt[i] = (struct prdt_entry){
-            .dba = (uint32_t)dma_phys[i], .dbau = (uint32_t)(dma_phys[i] >> 32), .dbc = chunk - 1,
+            .dba = (uint32_t)cur->dma_phys[i], .dbau = (uint32_t)(cur->dma_phys[i] >> 32), .dbc = chunk - 1,
         };
     }
 
-    struct cmd_header *h = &cmd_list[0];
+    struct cmd_header *h = &cur->cmd_list[0];
     h->flags = (uint16_t)(5 | (write ? 1 << 6 : 0));   // FIS 5 dword
     h->prdtl = (uint16_t)pages;
     h->prdbc = 0;
@@ -156,7 +162,8 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t sectors, bool wr
 }
 
 static bool setup_port(int p) {
-    port_regs = abar + 0x100 + p * 0x80;
+    cur = &disks[disk_count];
+    cur->regs = abar + 0x100 + p * 0x80;
     if (!port_stop()) return false;
 
     // Komut listesi (1 KiB), alınan FIS (256 B) ve komut tablosu aynı sayfada
@@ -164,19 +171,19 @@ static bool setup_port(int p) {
     if (!page) return false;
     uint8_t *v = phys_to_virt(page);
     for (int i = 0; i < (int)PAGE_SIZE; i++) v[i] = 0;
-    cmd_list = (struct cmd_header *)v;
-    cmd_table = (struct cmd_table *)(v + 0x500);       // 128 bayt hizalı olmalı
+    cur->cmd_list = (struct cmd_header *)v;
+    cur->cmd_table = (struct cmd_table *)(v + 0x500);  // 128 bayt hizalı olmalı
     port_write(PX_CLB, (uint32_t)page);
     port_write(PX_CLBU, (uint32_t)(page >> 32));
     port_write(PX_FB, (uint32_t)(page + 0x400));
     port_write(PX_FBU, (uint32_t)((page + 0x400) >> 32));
     uint64_t ct = page + 0x500;
-    cmd_list[0].ctba = (uint32_t)ct;
-    cmd_list[0].ctbau = (uint32_t)(ct >> 32);
+    cur->cmd_list[0].ctba = (uint32_t)ct;
+    cur->cmd_list[0].ctbau = (uint32_t)(ct >> 32);
 
     for (int i = 0; i < DMA_PAGES; i++) {
-        dma_phys[i] = pmm_alloc();
-        if (!dma_phys[i]) return false;
+        cur->dma_phys[i] = pmm_alloc();
+        if (!cur->dma_phys[i]) return false;
     }
 
     port_write(PX_SERR, 0xFFFFFFFF);
@@ -186,7 +193,8 @@ static bool setup_port(int p) {
 
     // IDENTIFY: boyut ve model
     if (!run_command(ATA_IDENTIFY, 0, 1, false)) return false;
-    uint16_t *id = phys_to_virt(dma_phys[0]);
+    uint16_t *id = phys_to_virt(cur->dma_phys[0]);
+    struct disk_info info = { 0 };
     info.sectors = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32 | (uint64_t)id[103] << 48;
     if (info.sectors == 0) info.sectors = (uint64_t)id[60] | (uint64_t)id[61] << 16;  // LBA28
     for (int i = 0; i < 20; i++) {       // model adı: kelime başına baytlar ters
@@ -198,6 +206,8 @@ static bool setup_port(int p) {
     info.model[n] = '\0';
     info.port = p;
     info.present = true;
+    cur->info = info;
+    disk_count++;
     return true;
 }
 
@@ -217,16 +227,21 @@ bool ahci_init(void) {
         uint32_t ssts = *(volatile uint32_t *)(pr + PX_SSTS);
         uint32_t sig = *(volatile uint32_t *)(pr + PX_SIG);
         // DET=3: cihaz bağlı ve iletişim kurulmuş; imza SATA disk (CD-ROM'u atla)
-        if ((ssts & 0xF) == 3 && sig == SIG_SATA) return setup_port(p);
+        if ((ssts & 0xF) == 3 && sig == SIG_SATA && disk_count < MAX_DISKS) setup_port(p);
     }
-    return false;
+    return disk_count > 0;
 }
 
-const struct disk_info *disk_get(void) { return &info; }
+static struct disk_info no_disk;
+const struct disk_info *disk_get(void) { return disk_get_n(0); }
+const struct disk_info *disk_get_n(int n) { return n >= 0 && n < disk_count ? &disks[n].info : &no_disk; }
+int disk_total(void) { return disk_count; }
 
-static bool transfer(uint64_t lba, uint32_t count, void *buf, bool write) {
-    if (!info.present || lba + count > info.sectors) return false;
-    rmutex_lock(&disk_mutex);
+static bool transfer(int dn, uint64_t lba, uint32_t count, void *buf, bool write) {
+    if (dn < 0 || dn >= disk_count || lba + count > disks[dn].info.sectors) return false;
+    struct ahci_disk *d = &disks[dn];
+    rmutex_lock(&ahci_mutex);
+    cur = d;
     uint8_t *p = buf;
     bool ok = true;
     while (count > 0 && ok) {
@@ -234,18 +249,20 @@ static bool transfer(uint64_t lba, uint32_t count, void *buf, bool write) {
         uint32_t bytes = n * SECTOR_SIZE;
         if (write)   // kullanıcı tamponundan DMA sayfalarına kopyala
             for (uint32_t i = 0; i < bytes; i++)
-                ((uint8_t *)phys_to_virt(dma_phys[i / PAGE_SIZE]))[i % PAGE_SIZE] = p[i];
+                ((uint8_t *)phys_to_virt(d->dma_phys[i / PAGE_SIZE]))[i % PAGE_SIZE] = p[i];
         ok = run_command(write ? ATA_WRITE_DMA_EXT : ATA_READ_DMA_EXT, lba, n, write);
         if (ok && !write)
             for (uint32_t i = 0; i < bytes; i++)
-                p[i] = ((uint8_t *)phys_to_virt(dma_phys[i / PAGE_SIZE]))[i % PAGE_SIZE];
+                p[i] = ((uint8_t *)phys_to_virt(d->dma_phys[i / PAGE_SIZE]))[i % PAGE_SIZE];
         lba += n;
         count -= n;
         p += bytes;
     }
-    rmutex_unlock(&disk_mutex);
+    rmutex_unlock(&ahci_mutex);
     return ok;
 }
 
-bool disk_read(uint64_t lba, uint32_t count, void *buf) { return transfer(lba, count, buf, false); }
-bool disk_write(uint64_t lba, uint32_t count, const void *buf) { return transfer(lba, count, (void *)buf, true); }
+bool disk_read(uint64_t lba, uint32_t count, void *buf) { return transfer(0, lba, count, buf, false); }
+bool disk_write(uint64_t lba, uint32_t count, const void *buf) { return transfer(0, lba, count, (void *)buf, true); }
+bool disk_read_n(int n, uint64_t lba, uint32_t count, void *buf) { return transfer(n, lba, count, buf, false); }
+bool disk_write_n(int n, uint64_t lba, uint32_t count, const void *buf) { return transfer(n, lba, count, (void *)buf, true); }

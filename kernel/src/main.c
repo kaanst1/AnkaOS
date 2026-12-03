@@ -22,6 +22,7 @@
 #include "pci.h"
 #include "ahci.h"
 #include "store.h"
+#include "fat.h"
 #include "process.h"
 #include "net.h"
 
@@ -136,6 +137,15 @@ static void storage_init(void) {
     if (r == STORE_EMPTY) {
         if (store_sync()) klog_ok("Disk ilk kez biçimlendirildi, dosyalar diske yazıldı");
         else klog_err("Disk biçimlendirilemedi");
+    }
+    // İkinci disk FAT32 ise /fat'e bağla
+    if (disk_total() >= 2) {
+        int nf = fat_mount(1, "/fat");
+        struct fat_info fi;
+        fat_get_info(&fi);
+        if (nf >= 0) klog_ok("FAT32 disk /fat'e bağlandı: \"%s\", %d dosya, %lu MiB", fi.label, nf,
+                             (uint64_t)fi.clusters * fi.cluster_bytes >> 20);
+        else klog_warn("İkinci disk FAT32 değil, bağlanmadı");
     }
     if (r != STORE_NO_DISK) {
         task_create("sync", store_task, NULL, false);

@@ -14,11 +14,14 @@ LIMINE_BRANCH := v11.x-binary
 # Kalıcı disk imajı (make clean silmez; sıfırlamak için: make disk-reset)
 DISK := anka-disk.img
 DISK_MB := 64
+# İkinci disk: FAT32 (Mac'te mtools ile okunur/yazılır: mdir -i anka-fat.img ::)
+FAT_DISK := anka-fat.img
 
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
 # Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
 QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime \
-              -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0
+              -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0 \
+              -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1
 
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -ffreestanding -fno-stack-protector -fno-stack-check \
@@ -117,7 +120,7 @@ $(ISO): $(KERNEL) $(INITRD) limine.conf vendor/limine/limine
 		build/iso_root -o $(ISO) 2>/dev/null
 	./vendor/limine/limine bios-install $(ISO)
 
-run: $(ISO) $(DISK)
+run: $(ISO) $(DISK) $(FAT_DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial stdio
 
 # Mark (ANKA) AI köprüsüyle çalıştırır: COM2 bir unix socket'e bağlanır,
@@ -127,21 +130,25 @@ AI_SOCK := build/anka-ai.sock
 AI_QEMU_FLAGS := -chardev socket,id=ai,path=$(AI_SOCK),server=on,wait=off -device isa-serial,chardev=ai
 ANKA_URL ?= http://127.0.0.1:8000
 
-run-ai: $(ISO) $(DISK)
+run-ai: $(ISO) $(DISK) $(FAT_DISK)
 	@rm -f $(AI_SOCK)
 	@python3 tools/anka_bridge.py --socket $(AI_SOCK) --url $(ANKA_URL) & BRIDGE=$$!; \
 	$(QEMU) $(QEMU_FLAGS) -serial stdio $(AI_QEMU_FLAGS); \
 	kill $$BRIDGE 2>/dev/null; rm -f $(AI_SOCK)
 
 # Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
-run-headless: $(ISO) $(DISK)
+run-headless: $(ISO) $(DISK) $(FAT_DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial stdio -display none
 
 $(DISK):
 	dd if=/dev/zero of=$@ bs=1m count=$(DISK_MB) 2>/dev/null
 
+$(FAT_DISK):
+	@command -v mkfs.fat >/dev/null || { echo "mkfs.fat yok: brew install dosfstools"; exit 1; }
+	mkfs.fat -F 32 -n ANKAFAT -C $@ 65536 >/dev/null
+
 disk-reset:
-	rm -f $(DISK)
+	rm -f $(DISK) $(FAT_DISK)
 
 clean:
 	rm -rf build $(ISO)

@@ -10,6 +10,13 @@ static volatile uint64_t generation;   // her değişiklikte artar
 
 uint64_t vfs_generation(void) { return generation; }
 
+static void (*change_hook)(struct vnode *n);
+void vfs_set_change_hook(void (*hook)(struct vnode *n)) { change_hook = hook; }
+static void changed(struct vnode *n) {
+    generation++;
+    if (change_hook) change_hook(n);
+}
+
 const char *vfs_strerror(int err) {
     switch (err) {
     case VFS_OK:        return "tamam";
@@ -109,7 +116,7 @@ static struct vnode *new_node(struct vnode *parent, const char *name, size_t len
     n->next_sibling = *pp;
     *pp = n;
     stamp(parent);
-    generation++;
+    changed(n);
     return n;
 }
 
@@ -212,9 +219,10 @@ int vfs_remove(struct vnode *cwd, const char *path, bool recursive, struct vnode
         struct vnode **pp = &n->parent->first_child;
         while (*pp != n) pp = &(*pp)->next_sibling;
         *pp = n->next_sibling;
-        stamp(n->parent);
+        struct vnode *par = n->parent;
+        stamp(par);
         free_tree(n);
-        generation++;
+        changed(par);
     }
     rmutex_unlock(&fs_mutex);
     return r;
@@ -237,7 +245,7 @@ int vfs_write(struct vnode *f, const void *data, uint64_t len, bool append) {
         for (uint64_t i = 0; i < len; i++) f->data[start + i] = ((const uint8_t *)data)[i];
         f->size = need;
         stamp(f);
-        generation++;
+        changed(f);
     }
     rmutex_unlock(&fs_mutex);
     return r;
@@ -375,7 +383,7 @@ void vfs_clear(void) {
 // Diske yazılmayan dizinler: /tmp (geçici) ve /bin (her açılışta initrd'den gelir)
 static bool is_tmp(struct vnode *n) {
     return n->parent == &root && n->type == VFS_DIR &&
-           (name_eq(n->name, "tmp", 3) || name_eq(n->name, "bin", 3));
+           (name_eq(n->name, "tmp", 3) || name_eq(n->name, "bin", 3) || name_eq(n->name, "fat", 3));
 }
 
 static uint64_t export_size(struct vnode *d) {
