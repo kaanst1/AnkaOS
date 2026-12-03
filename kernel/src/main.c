@@ -23,6 +23,7 @@
 #include "ahci.h"
 #include "store.h"
 #include "process.h"
+#include "net.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -259,10 +260,22 @@ void kmain(void) {
     klog_ok("Zamanlayıcı: kesintili round-robin, %d ms dilim (görevler: ps)", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
 
     ai_init();
-    if (ai_available()) klog_ok("Mark AI köprüsü bağlı (COM2)");
-    else klog_warn("Mark AI köprüsü yok (make run-ai ile başlat)");
 
     storage_init();
+
+    if (net_init()) {
+        char ip[16], gw[16];
+        net_format_ip(net_cfg.ip, ip);
+        net_format_ip(net_cfg.gateway, gw);
+        klog_ok("Ağ: %s, IP %s (DHCP), ağ geçidi %s", net_cfg.nic_name, ip, gw);
+    } else if (net_cfg.nic_name[0]) {
+        klog_warn("Ağ: %s bulundu ama DHCP cevap vermedi (ag yenile)", net_cfg.nic_name);
+    } else {
+        klog_warn("Ağ kartı bulunamadı");
+    }
+    const char *mark = ai_describe();
+    if (mark) klog_ok("Mark (ANKA) erişilebilir: %s", mark);
+    else klog_warn("Mark'a şu an ulaşılamıyor (mark komutu her seferinde yeniden dener)");
 
     trigger_test_exception();
 

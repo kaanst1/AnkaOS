@@ -22,6 +22,7 @@
 #include "ahci.h"
 #include "pci.h"
 #include "process.h"
+#include "net.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -660,6 +661,167 @@ static void cmd_shutdown(int argc, char **argv) {
     for (;;) __asm__ volatile ("hlt");
 }
 
+// ---- ağ komutları ---------------------------------------------------------------
+
+static bool net_ready(void) {
+    if (net_cfg.configured) return true;
+    kprintf(net_cfg.up ? "Ağ yapılandırılmamış (DHCP cevap vermedi). Tekrar dene: ag yenile\n"
+                       : "Ağ kartı bulunamadı ya da bağlantı yok\n");
+    return false;
+}
+
+static void cmd_ag(int argc, char **argv) {
+    if (argc >= 2 && streq(argv[1], "yenile")) {
+        kprintf("DHCP ile adres isteniyor... ");
+        kprintf(dhcp_configure(4000) ? "tamam\n" : "cevap yok\n");
+    }
+    if (!net_cfg.nic_name[0]) { kprintf("Ağ kartı yok\n"); return; }
+    char ip[16], mask[16], gw[16], dns[16];
+    net_format_ip(net_cfg.ip, ip);
+    net_format_ip(net_cfg.mask, mask);
+    net_format_ip(net_cfg.gateway, gw);
+    net_format_ip(net_cfg.dns, dns);
+    const uint8_t *m = net_cfg.mac;
+    console_set_color(COLOR_PROMPT); kprintf("Ağ kartı\n"); console_set_color(COLOR_TEXT);
+    kprintf("  model       %s\n", net_cfg.nic_name);
+    kprintf("  MAC         %02x:%02x:%02x:%02x:%02x:%02x\n", m[0], m[1], m[2], m[3], m[4], m[5]);
+    kprintf("  bağlantı    %s\n", net_cfg.up ? "var" : "yok");
+    console_set_color(COLOR_PROMPT); kprintf("IPv4 (DHCP)\n"); console_set_color(COLOR_TEXT);
+    if (net_cfg.configured) {
+        kprintf("  adres       %s / %s\n", ip, mask);
+        kprintf("  ağ geçidi   %s\n", gw);
+        kprintf("  DNS         %s\n", dns);
+    } else {
+        kprintf("  yapılandırılmamış\n");
+    }
+    kprintf("  paketler    %lu alındı (%lu KiB), %lu gönderildi (%lu KiB), %lu düşürüldü\n",
+            net_cfg.rx_packets, net_cfg.rx_bytes >> 10, net_cfg.tx_packets, net_cfg.tx_bytes >> 10,
+            net_cfg.rx_dropped);
+}
+
+static void cmd_ping(int argc, char **argv) {
+    if (argc < 2) { kprintf("Kullanım: ping adres|alan_adı [sayı]\n"); return; }
+    if (!net_ready()) return;
+    ip4_t dst;
+    if (!net_lookup(argv[1], &dst)) { kprintf("ping: %s çözülemedi\n", argv[1]); return; }
+    int count = 4;
+    if (argc >= 3) { count = 0; for (const char *p = argv[2]; *p >= '0' && *p <= '9'; p++) count = count * 10 + (*p - '0'); }
+    char ip[16];
+    net_format_ip(dst, ip);
+    kprintf("%s (%s) adresine ping atılıyor (durdurmak için Ctrl+C)\n", argv[1], ip);
+    keyboard_take_ctrl_c();
+    int ok = 0, sent = 0;
+    int64_t total = 0;
+    for (int i = 1; i <= count; i++) {
+        if (keyboard_take_ctrl_c() || task_current()->kill_requested) { keyboard_flush(); kprintf("^C\n"); break; }
+        sent++;
+        int64_t ms = icmp_ping(dst, (uint16_t)i, 2000);
+        if (ms >= 0) { kprintf("  %s: sıra=%d süre=%ld ms\n", ip, i, ms); ok++; total += ms; }
+        else kprintf("  sıra=%d: zaman aşımı\n", i);
+        if (i < count) task_sleep_ms(1000);
+    }
+    kprintf("%d gönderildi, %d yanıt", sent, ok);
+    if (ok) kprintf(", ortalama %ld ms", total / ok);
+    kprintf("\n");
+}
+
+static void cmd_dns(int argc, char **argv) {
+    if (argc < 2) { kprintf("Kullanım: dns alan_adı\n"); return; }
+    if (!net_ready()) return;
+    ip4_t ip;
+    uint64_t start = timer_ticks();
+    if (!dns_resolve(argv[1], &ip, 3000)) { kprintf("%s: çözülemedi\n", argv[1]); return; }
+    char s[16];
+    net_format_ip(ip, s);
+    kprintf("%s -> %s  (%lu ms)\n", argv[1], s, (timer_ticks() - start) * 1000 / TIMER_HZ);
+}
+
+// "http://host[:port][/yol]" ayrıştırır
+static bool parse_url(const char *url, char *host, size_t hsize, uint16_t *port, const char **path) {
+    if (url[0] == 'h' && url[1] == 't' && url[2] == 't' && url[3] == 'p' && url[4] == ':' && url[5] == '/' && url[6] == '/')
+        url += 7;
+    else if (url[4] == 's' && url[5] == ':') return false;           // https desteklenmiyor
+    size_t n = 0;
+    while (*url && *url != ':' && *url != '/' && n < hsize - 1) host[n++] = *url++;
+    host[n] = '\0';
+    *port = 80;
+    if (*url == ':') {
+        uint32_t p = 0;
+        for (url++; *url >= '0' && *url <= '9'; url++) p = p * 10 + (uint32_t)(*url - '0');
+        if (!p || p > 65535) return false;
+        *port = (uint16_t)p;
+    }
+    *path = *url == '/' ? url : "/";
+    return n > 0;
+}
+
+static void cmd_getir(int argc, char **argv) {
+    if (argc < 2) { kprintf("Kullanım: getir http://adres[:port]/yol [kaydedilecek_dosya]\n"); return; }
+    if (!net_ready()) return;
+    char host[128];
+    uint16_t port;
+    const char *path;
+    if (!parse_url(argv[1], host, sizeof host, &port, &path)) { kprintf("getir: geçersiz adres (sadece http://)\n"); return; }
+    ip4_t ip;
+    if (!net_lookup(host, &ip)) { kprintf("getir: %s çözülemedi\n", host); return; }
+    char ips[16];
+    net_format_ip(ip, ips);
+    kprintf("%s (%s:%u) bağlanılıyor... ", host, ips, port);
+    uint64_t start = timer_ticks();
+    struct tcp_conn *c = tcp_connect(ip, port, 5000);
+    if (!c) { kprintf("bağlanılamadı\n"); return; }
+    kprintf("bağlandı\n");
+    char req[512];
+    int rl = ksnprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: AnkaOS/%s\r\n"
+                       "Connection: close\r\n\r\n", path, host, ANKAOS_VERSION);
+    if (!tcp_send(c, req, (size_t)rl)) { kprintf("istek gönderilemedi\n"); tcp_close(c); return; }
+
+    // Cevabı topla (en fazla 1 MiB)
+    size_t cap = 1 << 20, len = 0;
+    uint8_t *resp = kmalloc(cap);
+    if (!resp) { tcp_close(c); return; }
+    int64_t r;
+    while (len < cap && (r = tcp_recv(c, resp + len, cap - len, 10000)) > 0) len += (size_t)r;
+    tcp_close(c);
+    uint64_t ms = (timer_ticks() - start) * 1000 / TIMER_HZ;
+
+    // Başlık / gövde ayrımı
+    size_t body = 0;
+    for (size_t i = 0; i + 3 < len; i++)
+        if (resp[i] == '\r' && resp[i + 1] == '\n' && resp[i + 2] == '\r' && resp[i + 3] == '\n') { body = i + 4; break; }
+    size_t status_end = 0;
+    while (status_end < len && resp[status_end] != '\r') status_end++;
+    char status[128];
+    size_t sl = status_end < sizeof status - 1 ? status_end : sizeof status - 1;
+    for (size_t i = 0; i < sl; i++) status[i] = (char)resp[i];
+    status[sl] = '\0';
+    console_set_color(COLOR_PROMPT);
+    kprintf("%s", status);
+    console_set_color(COLOR_DIM);
+    kprintf("  (%lu bayt gövde, %lu ms)\n", body ? len - body : 0, ms);
+    console_set_color(COLOR_TEXT);
+
+    if (argc >= 3 && body) {
+        struct vnode *f;
+        int e = vfs_create(cwd, argv[2], &f);
+        if (e == VFS_OK) e = vfs_write(f, resp + body, len - body, false);
+        if (e == VFS_OK) kprintf("%s dosyasına kaydedildi\n", argv[2]);
+        else fs_error("getir", argv[2], e);
+    } else if (body) {
+        size_t show = len - body < 2000 ? len - body : 2000;
+        char *txt = kmalloc(show + 1);
+        if (txt) {
+            for (size_t i = 0; i < show; i++) txt[i] = resp[body + i] ? (char)resp[body + i] : ' ';
+            txt[show] = '\0';
+            kputs(txt);
+            if (show && txt[show - 1] != '\n') kprintf("\n");
+            if (show < len - body) { console_set_color(COLOR_DIM); kprintf("... (%lu bayt daha; kaydetmek için dosya adı ver)\n", len - body - show); console_set_color(COLOR_TEXT); }
+            kfree(txt);
+        }
+    }
+    kfree(resp);
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     sync_before_exit();
@@ -710,6 +872,10 @@ static const struct command commands[] = {
     { "sync",    "dosyaları şimdi diske yaz",          cmd_sync },
     { "disk",    "disk bilgisi: disk [sifirla]",       cmd_disk },
     { "lspci",   "PCI cihazları",                      cmd_lspci },
+    { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
+    { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },
+    { "dns",     "alan adı çöz: dns alan_adı",         cmd_dns },
+    { "getir",   "HTTP GET: getir http://... [dosya]", cmd_getir },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
     { "reboot",  "bilgisayarı yeniden başlatır",       cmd_reboot },

@@ -1,3 +1,3 @@
-AnkaOS 0.8
+AnkaOS 0.9
 Kernel: x86_64, C + assembly
 Önyükleyici: Limine

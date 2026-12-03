@@ -52,6 +52,12 @@ pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile termin
 
 **Fare:** QEMU penceresine tıklayınca fare AnkaOS'a geçer (macOS'ta geri almak için Ctrl+Option+G).
 
+**Ağ:** Intel e1000/e1000e sürücüsü ve sıfırdan yazılmış TCP/IP yığını (Ethernet, ARP, IPv4, ICMP, UDP,
+DHCP, DNS, TCP). QEMU'nun user ağında AnkaOS açılışta DHCP ile 10.0.2.15 adresini alır; Mac'e 10.0.2.2
+üzerinden, internete NAT ile çıkar. Komutlar: `ag` (durum), `ping`, `dns`, `getir http://... [dosya]`.
+Sınırlamalar: sadece HTTP (TLS yok), TCP sade (pencere ölçekleme/tıkanıklık kontrolü yok), kart kesme
+yerine 1 ms'de bir yoklanıyor.
+
 ## Mark ile konuşmak (AI)
 
 AnkaOS'un terminalinden [Mark (ANKA)](https://github.com/kaanst1) yapay zeka asistanıyla konuşulabilir:
@@ -61,10 +67,11 @@ anka> mark AnkaOS için bir slogan öner
 anka> mark              # sohbet modu (çık / Ctrl+C ile çıkılır, /yeni geçmişi sıfırlar)
 ```
 
-Nasıl çalışıyor: AnkaOS'ta henüz ağ yığını yok. Soru, QEMU'nun ikinci seri portundan (COM2) Mac'teki
-`tools/anka_bridge.py` köprüsüne gider. Köprü soruyu Mark'ın `/chat/stream` API'sine iletir ve cevabı
-akış halinde geri yollar. API anahtarı yalnızca Mac'te kalır (`ANKA_API_KEY` veya `~/.anka/config.json`),
-AnkaOS imajına ya da bu repoya hiç girmez.
+Nasıl çalışıyor: `mark` önce **ağ üzerinden** Mark'ın `/chat/stream` API'sine HTTP POST gönderir ve
+cevabı (SSE) akış halinde gösterir. Varsayılan adres Mac'teki Mark: `10.0.2.2:8000` (Mac'te
+`127.0.0.1:8000`). Farklı adres ya da API anahtarı için AnkaOS'ta `/ev/mark.conf` dosyası:
+`adres=10.0.2.2:8000` ve `anahtar=...` satırları. Bu dosya sadece senin disk imajında durur, repoya girmez.
+Ağdan ulaşılamazsa yedek olarak seri köprü (COM2 + Mac'te `tools/anka_bridge.py`) denenir.
 
 ```sh
 make run-ai                                  # köprü + QEMU birlikte (Mark: http://127.0.0.1:8000)
@@ -89,7 +96,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/timer.c` | PIT timer, 1000 Hz, `timer_sleep_ms` |
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
 | `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
-| `kernel/src/ai.c`, `tools/anka_bridge.py` | Mark AI istemcisi (COM2) ve Mac tarafı köprü |
+| `kernel/src/ai.c`, `tools/anka_bridge.py` | Mark AI istemcisi (ağ: HTTP+SSE; yedek: COM2 köprü) |
 | `kernel/src/wm.c` | Pencere yöneticisi + compositor: z-sırası, kirli bölgeler, arka tampon, fare olayları |
 | `kernel/src/ui.c` | Masaüstü: duvar kağıdı, üst çubuk (uygulama düğmeleri + saat), Terminal/Sistem/Hakkında |
 | `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
@@ -107,6 +114,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
 | `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
+| `kernel/src/net/` | Ağ: `e1000.c` sürücü, `net.c` Ethernet/ARP/IP/ICMP/UDP, `dhcp.c`, `dns.c`, `tcp.c` |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -127,7 +135,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Diske kalıcı yazma: PCI + AHCI sürücüsü, iki yuvalı anlık görüntü, otomatik sync, `kapat`
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
-- [ ] Ağ yığını (e1000e + TCP/IP), Mark'ı ağ üzerinden bağlama
+- [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden
 
 ## Lisanslar
 

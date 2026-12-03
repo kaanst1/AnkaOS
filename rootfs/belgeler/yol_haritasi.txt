@@ -12,4 +12,4 @@ AnkaOS yol haritası
 [x] Diske kalıcı yazma (PCI + AHCI)
 [x] User space: ring 3 programlar, sistem çağrıları
 [x] Kabuk user space'te (/bin/kabuk), arka plan işleri, malloc
-[ ] Ağ yığını
+[x] Ağ: e1000e sürücüsü, ARP/IP/ICMP/UDP/DHCP/DNS/TCP, HTTP, Mark ağdan
