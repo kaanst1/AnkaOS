@@ -9,6 +9,7 @@ AnkaOS yol haritası
 [x] Pencere yöneticisi ve compositor
 [x] APIC ve kesintili multitasking
 [x] RAM dosya sistemi + initrd
-[ ] Diske kalıcı yazma (PCI + AHCI)
-[ ] User space ve ayrı programlar
+[x] Diske kalıcı yazma (PCI + AHCI)
+[x] User space: ring 3 programlar, sistem çağrıları
+[ ] Shell'i user space'e taşıma
 [ ] Ağ yığını

@@ -1,0 +1,187 @@
+// Kullanıcı programları: ELF yükleyici, adres alanı kurulumu, ring 3'e geçiş ve çıkış.
+#include <stddef.h>
+#include "process.h"
+#include "vfs.h"
+#include "mm.h"
+#include "gdt.h"
+#include "irq.h"
+#include "kprintf.h"
+
+extern void enter_user(uint64_t rip, uint64_t rsp, uint64_t argc, uint64_t argv) __attribute__((noreturn));
+
+// ---- ELF64 -----------------------------------------------------------------
+
+struct elf64_ehdr {
+    uint8_t  ident[16];
+    uint16_t type, machine;
+    uint32_t version;
+    uint64_t entry, phoff, shoff;
+    uint32_t flags;
+    uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+} __attribute__((packed));
+
+struct elf64_phdr {
+    uint32_t type, flags;
+    uint64_t offset, vaddr, paddr, filesz, memsz, align;
+} __attribute__((packed));
+
+#define PT_LOAD 1
+#define PF_W    2
+#define ET_EXEC 2
+#define EM_X86_64 62
+
+// Bir adres alanındaki sanal adrese (o alan yüklü değilken) yazabilmek için fiziksel karşılığı
+static uint8_t *user_page_ptr(uint64_t space, uint64_t virt, uint64_t flags) {
+    // Sayfa yoksa oluştur
+    uint64_t *pml4 = phys_to_virt(space);
+    uint64_t *t = pml4;
+    for (int level = 3; level > 0; level--) {
+        uint64_t idx = (virt >> (12 + 9 * level)) & 511;
+        if (!(t[idx] & PTE_PRESENT)) {
+            uint64_t p = pmm_alloc();
+            if (!p) return NULL;
+            uint64_t *nt = phys_to_virt(p);
+            for (int i = 0; i < 512; i++) nt[i] = 0;
+            t[idx] = p | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
+        }
+        t = phys_to_virt(t[idx] & 0x000FFFFFFFFFF000ULL);
+    }
+    uint64_t idx = (virt >> 12) & 511;
+    if (!(t[idx] & PTE_PRESENT)) {
+        uint64_t p = pmm_alloc();
+        if (!p) return NULL;
+        uint8_t *page = phys_to_virt(p);
+        for (uint64_t i = 0; i < PAGE_SIZE; i++) page[i] = 0;
+        t[idx] = p | PTE_PRESENT | PTE_USER | flags;
+    } else {
+        t[idx] |= flags;   // aynı sayfayı paylaşan bölümlerden biri yazılabilirse sayfa yazılabilir
+    }
+    return (uint8_t *)phys_to_virt(t[idx] & 0x000FFFFFFFFFF000ULL) + (virt & (PAGE_SIZE - 1));
+}
+
+static const char *load_elf(uint64_t space, const uint8_t *img, uint64_t size, uint64_t *entry) {
+    const struct elf64_ehdr *eh = (const void *)img;
+    if (size < sizeof *eh || img[0] != 0x7F || img[1] != 'E' || img[2] != 'L' || img[3] != 'F')
+        return "ELF dosyası değil";
+    if (img[4] != 2 || img[5] != 1) return "64-bit little-endian ELF değil";
+    if (eh->machine != EM_X86_64 || eh->type != ET_EXEC) return "x86_64 çalıştırılabilir değil";
+    if (eh->phoff + (uint64_t)eh->phnum * sizeof(struct elf64_phdr) > size) return "bozuk program başlıkları";
+
+    for (int i = 0; i < eh->phnum; i++) {
+        const struct elf64_phdr *ph = (const void *)(img + eh->phoff + (uint64_t)i * eh->phentsize);
+        if (ph->type != PT_LOAD || ph->memsz == 0) continue;
+        if (ph->offset + ph->filesz > size || ph->filesz > ph->memsz) return "bozuk bölüm";
+        if (ph->vaddr < 0x1000 || ph->vaddr + ph->memsz > 0x0000700000000000ULL) return "geçersiz yükleme adresi";
+        uint64_t flags = (ph->flags & PF_W) ? PTE_WRITABLE : 0;
+        // Bölümü bayt bayt kopyala (sayfa sınırlarını user_page_ptr halleder); geri kalanı (.bss) sıfır
+        for (uint64_t off = 0; off < ph->memsz; ) {
+            uint64_t va = ph->vaddr + off;
+            uint8_t *dst = user_page_ptr(space, va, flags);
+            if (!dst) return "bellek yetersiz";
+            uint64_t chunk = PAGE_SIZE - (va & (PAGE_SIZE - 1));
+            if (chunk > ph->memsz - off) chunk = ph->memsz - off;
+            for (uint64_t k = 0; k < chunk; k++)
+                dst[k] = off + k < ph->filesz ? img[ph->offset + off + k] : 0;
+            off += chunk;
+        }
+    }
+    *entry = eh->entry;
+    return NULL;
+}
+
+// ---- başlatma ----------------------------------------------------------------
+
+struct start_info {
+    uint64_t space, entry, rsp, argc, argv;
+};
+
+static void process_start(void *arg) {
+    struct start_info si = *(struct start_info *)arg;
+    kfree(arg);
+    struct task *t = task_current();
+    uint64_t f = irq_save();
+    t->space = si.space;
+    t->is_user = true;
+    vmm_space_activate(si.space);
+    gdt_set_kernel_stack(t->kstack_top);
+    irq_restore(f);
+    enter_user(si.entry, si.rsp, si.argc, si.argv);
+}
+
+struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
+                           int *exit_code, volatile bool *done, const char **err) {
+    struct vnode *f;
+    if (vfs_resolve(cwd, path, &f) != VFS_OK || f->type != VFS_FILE) { *err = "program bulunamadı"; return NULL; }
+
+    uint8_t *img = kmalloc(f->size ? f->size : 1);
+    if (!img) { *err = "bellek yetersiz"; return NULL; }
+    int64_t n = vfs_read(f, 0, img, f->size);
+    uint64_t space = vmm_space_create();
+    if (!space) { kfree(img); *err = "bellek yetersiz"; return NULL; }
+
+    uint64_t entry = 0;
+    *err = load_elf(space, img, (uint64_t)(n > 0 ? n : 0), &entry);
+    kfree(img);
+
+    // Kullanıcı stack'i; en üst sayfaya argümanlar: önce metinler, altında argv[] dizisi
+    uint64_t argv_ptr = 0, rsp = USER_STACK_TOP;
+    if (!*err) {
+        for (int i = 1; i <= USER_STACK_PAGES; i++)
+            if (!user_page_ptr(space, USER_STACK_TOP - (uint64_t)i * PAGE_SIZE, PTE_WRITABLE)) *err = "bellek yetersiz";
+    }
+    if (!*err) {
+        if (argc > USER_MAX_ARGS) argc = USER_MAX_ARGS;
+        uint64_t page_base = USER_STACK_TOP - PAGE_SIZE;
+        uint8_t *page = user_page_ptr(space, page_base, PTE_WRITABLE);
+        uint64_t pos = PAGE_SIZE;
+        uint64_t ptrs[USER_MAX_ARGS + 1];
+        for (int i = argc - 1; i >= 0; i--) {
+            uint64_t len = 0;
+            while (argv[i][len]) len++;
+            if (len + 1 > pos - 512) { argc = i; break; }   // sığmayanları at (argv için yer bırak)
+            pos -= len + 1;
+            for (uint64_t k = 0; k <= len; k++) page[pos + k] = (uint8_t)argv[i][k];
+            ptrs[i] = page_base + pos;
+        }
+        ptrs[argc] = 0;
+        pos &= ~15ULL;
+        pos -= (uint64_t)(argc + 1) * 8;
+        pos &= ~15ULL;
+        for (int i = 0; i <= argc; i++) ((uint64_t *)(page + pos))[i] = ptrs[i];
+        argv_ptr = page_base + pos;
+        rsp = argv_ptr - 16;
+    }
+
+    struct start_info *si = *err ? NULL : kmalloc(sizeof *si);
+    if (!*err && !si) *err = "bellek yetersiz";
+    if (*err) { vmm_space_destroy(space); return NULL; }
+    *si = (struct start_info){ space, entry, rsp, (uint64_t)argc, argv_ptr };
+
+    // Program adı: yolun son bileşeni
+    const char *name = path;
+    for (const char *p = path; *p; p++) if (*p == '/' && p[1]) name = p + 1;
+
+    *done = false;
+    *exit_code = 0;
+    struct task *t = task_create_suspended(name, process_start, si, true);
+    if (!t) { kfree(si); vmm_space_destroy(space); *err = "görev oluşturulamadı"; return NULL; }
+    t->cwd = cwd;
+    t->exit_code_out = exit_code;
+    t->done_out = done;
+    task_resume(t);
+    return t;
+}
+
+void process_exit(int code) {
+    irq_disable();
+    struct task *t = task_current();
+    uint64_t space = t->space;
+    // Önce kernel adres alanına geç, sonra programın sayfalarını serbest bırak
+    t->space = 0;
+    t->is_user = false;
+    vmm_space_activate(vmm_kernel_space());
+    if (space) vmm_space_destroy(space);
+    if (t->exit_code_out) *t->exit_code_out = code;
+    if (t->done_out) *t->done_out = true;
+    task_exit();
+}

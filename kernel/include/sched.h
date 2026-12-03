@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-enum task_state { TASK_READY, TASK_RUNNING, TASK_SLEEPING, TASK_DEAD };
+enum task_state { TASK_READY, TASK_RUNNING, TASK_SLEEPING, TASK_DEAD, TASK_SUSPENDED };
 
 struct task {
     uint64_t rsp;                   // kaydedilmiş stack işaretçisi (switch.S kullanır)
@@ -16,6 +16,12 @@ struct task {
     volatile bool kill_requested;   // görev kendisi kontrol edip çıkar (işbirlikçi sonlandırma)
     bool killable;
     void *stack;
+    uint64_t kstack_top;            // kernel stack'inin tepesi (ring 3'ten kesmede TSS.rsp0)
+    uint64_t space;                 // adres alanı (CR3); 0 = kernel'in
+    bool is_user;                   // ring 3'te çalışan bir program mı
+    void *cwd;                      // programın çalışma dizini (struct vnode *)
+    int *exit_code_out;             // program bitince çıkış kodu buraya yazılır
+    volatile bool *done_out;        // ve bu bayrak true yapılır (bekleyen shell için)
     struct task *next;              // dairesel görev listesi
 };
 
@@ -27,6 +33,9 @@ void sched_init(void);              // mevcut akışı (kmain/shell) ilk görev 
 bool sched_active(void);
 struct task *task_create(const char *name, task_fn fn, void *arg, bool killable);
 struct task *task_current(void);
+// Askıda oluşturur: alanlar doldurulduktan sonra task_resume ile başlatılır
+struct task *task_create_suspended(const char *name, task_fn fn, void *arg, bool killable);
+void task_resume(struct task *t);
 void task_yield(void);
 void task_sleep_ms(uint64_t ms);
 void task_exit(void) __attribute__((noreturn));
@@ -39,6 +48,7 @@ struct task_info {
     char name[24];
     enum task_state state;
     uint64_t cpu_ticks, created_tick;
+    bool is_user;
 };
 int sched_list(struct task_info *out, int max);
 uint64_t sched_switch_count(void);

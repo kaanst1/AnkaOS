@@ -117,6 +117,13 @@ static void storage_init(void) {
         struct store_info si;
         store_get_info(&si);
         klog_ok("Dosya sistemi: diskten %d dosya yüklendi (görüntü #%lu)", files, si.generation);
+        // Sistem dosyaları (programlar, sürüm bilgisi) her açılışta initrd'den tazelenir
+        if (module_request.response && module_request.response->module_count > 0) {
+            struct limine_file *m = module_request.response->modules[0];
+            int nb = vfs_load_tar_prefix(m->address, m->size, "bin/");
+            vfs_load_tar_prefix(m->address, m->size, "sistem/");
+            klog_ok("Sistem dosyaları initrd'den güncellendi (/bin: %d program)", nb);
+        }
     } else {
         if (r == STORE_CORRUPT) klog_warn("Diskteki görüntüler bozuk, initrd kullanılıyor");
         load_initrd();

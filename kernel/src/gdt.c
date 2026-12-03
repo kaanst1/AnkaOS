@@ -69,3 +69,6 @@ void gdt_init(void) {
 
     __asm__ volatile ("ltr %w0" : : "r"((uint16_t)GDT_TSS) : "memory");
 }
+
+// Ring 3'teki bir program kesintiye uğrayınca işlemcinin geçeceği kernel stack'i
+void gdt_set_kernel_stack(uint64_t top) { tss.rsp[0] = top; }

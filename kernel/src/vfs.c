@@ -298,7 +298,9 @@ static uint64_t octal(const char *s, int len) {
     return v;
 }
 
-int vfs_load_tar(const void *data, uint64_t size) {
+int vfs_load_tar(const void *data, uint64_t size) { return vfs_load_tar_prefix(data, size, NULL); }
+
+int vfs_load_tar_prefix(const void *data, uint64_t size, const char *prefix) {
     const uint8_t *p = data, *end = p + size;
     int files = 0;
     while (p + 512 <= end) {
@@ -329,6 +331,10 @@ int vfs_load_tar(const void *data, uint64_t size) {
         const char *base = path;
         for (const char *q = path; *q; q++) if (*q == '/' && q[1]) base = q + 1;
         bool skip = !*path || (base[0] == '.' && base[1] == '_');
+        if (prefix) {
+            for (const char *a = path, *b = prefix; *b; a++, b++)
+                if (*a != *b) { skip = true; break; }
+        }
 
         if (!skip && type == '5') {
             struct vnode *d;
@@ -366,8 +372,10 @@ void vfs_clear(void) {
 
 // ---- tar dışa aktarma ----------------------------------------------------------
 
+// Diske yazılmayan dizinler: /tmp (geçici) ve /bin (her açılışta initrd'den gelir)
 static bool is_tmp(struct vnode *n) {
-    return n->parent == &root && n->type == VFS_DIR && name_eq(n->name, "tmp", 3);
+    return n->parent == &root && n->type == VFS_DIR &&
+           (name_eq(n->name, "tmp", 3) || name_eq(n->name, "bin", 3));
 }
 
 static uint64_t export_size(struct vnode *d) {

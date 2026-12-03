@@ -41,4 +41,34 @@ task_trampoline:
     call task_exit          /* görev fonksiyonu dönerse görevi bitir (geri dönmez) */
     ud2
 
+/*
+ * void enter_user(uint64_t rip, uint64_t rsp, uint64_t argc, uint64_t argv)
+ *   Ring 3'e ilk geçiş: iretq'nun beklediği çerçeveyi (SS, RSP, RFLAGS, CS, RIP) kurup atlar.
+ *   Program _start'ta rdi = argc, rsi = argv bulur. Diğer register'lar sıfırlanır ki kernel'den
+ *   programa bilgi sızmasın.
+ */
+.global enter_user
+enter_user:
+    pushq $0x1B             /* SS: kullanıcı veri segmenti | RPL 3 */
+    pushq %rsi              /* RSP */
+    pushq $0x202            /* RFLAGS: kesmeler açık */
+    pushq $0x23             /* CS: kullanıcı kod segmenti | RPL 3 */
+    pushq %rdi              /* RIP */
+    movq %rdx, %rdi         /* argc */
+    movq %rcx, %rsi         /* argv */
+    xorl %eax, %eax
+    xorl %ebx, %ebx
+    xorl %ecx, %ecx
+    xorl %edx, %edx
+    xorl %ebp, %ebp
+    xorl %r8d, %r8d
+    xorl %r9d, %r9d
+    xorl %r10d, %r10d
+    xorl %r11d, %r11d
+    xorl %r12d, %r12d
+    xorl %r13d, %r13d
+    xorl %r14d, %r14d
+    xorl %r15d, %r15d
+    iretq
+
 .section .note.GNU-stack, "", @progbits

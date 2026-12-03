@@ -9,6 +9,8 @@
 #include "kprintf.h"
 #include "irq.h"
 #include "sched.h"
+#include "syscall.h"
+#include "process.h"
 
 #define IDT_STUBS 48
 
@@ -30,6 +32,7 @@ struct idtr {
 static struct idt_entry idt[256];
 extern const uint64_t isr_stub_table[IDT_STUBS];
 extern void isr255(void);
+extern void isr128(void);
 
 void panic_screen(void); // main.c
 
@@ -43,6 +46,18 @@ static const char *exception_names[32] = {
     "Reserved", "Reserved", "Reserved", "Reserved",
     "Hypervisor Injection", "VMM Communication", "Security", "Reserved",
 };
+
+static void idt_set_attr(uint8_t vector, uint64_t handler, uint8_t ist, uint8_t attr) {
+    idt[vector] = (struct idt_entry){
+        .offset_low  = handler & 0xFFFF,
+        .selector    = GDT_KERNEL_CODE,
+        .ist         = ist,
+        .type_attr   = attr,
+        .offset_mid  = (handler >> 16) & 0xFFFF,
+        .offset_high = (uint32_t)(handler >> 32),
+        .zero        = 0,
+    };
+}
 
 static void idt_set(uint8_t vector, uint64_t handler, uint8_t ist) {
     idt[vector] = (struct idt_entry){
@@ -61,16 +76,44 @@ void idt_init(void) {
         idt_set((uint8_t)i, isr_stub_table[i], 0);
     idt_set(8, isr_stub_table[8], IST_DOUBLE_FAULT);
     idt_set(IRQ_SPURIOUS_VECTOR, (uint64_t)isr255, 0);
+    // Sistem çağrısı kapısı: DPL 3 (kullanıcı modundan 'int 0x80' çağrılabilsin)
+    idt_set_attr(SYSCALL_VECTOR, (uint64_t)isr128, 0, 0xEE);
 
     struct idtr idtr = { .limit = sizeof(idt) - 1, .base = (uint64_t)idt };
     __asm__ volatile ("lidt %0" : : "m"(idtr) : "memory");
 }
 
+// Ring 3'teki bir program hata yaptı: sistemi değil, sadece programı sonlandır
+static void user_fault(struct interrupt_frame *f) {
+    struct task *t = task_current();
+    console_set_color(0xEF476F);
+    kprintf("\n%s (#%lu) sonlandırıldı: %s", t->name, t->id, exception_names[f->vector]);
+    console_set_color(0xE0DED4);
+    if (f->vector == 14) {
+        uint64_t cr2;
+        __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+        kprintf(" (adres %p, %s, %s)", (void *)cr2,
+                f->error_code & 1 ? "erişim izni yok" : "eşlenmemiş sayfa",
+                f->error_code & 2 ? "yazma" : "okuma");
+    }
+    kprintf(" [rip %p]\n", (void *)f->rip);
+    process_exit(128 + (int)f->vector);
+}
+
 void isr_handler(struct interrupt_frame *f) {
-    if (f->vector >= IRQ_BASE_VECTOR) {
-        irq_dispatch(f); // donanım kesmesi (timer, klavye...)
+    bool from_user = (f->cs & 3) == 3;
+
+    if (f->vector == SYSCALL_VECTOR) {
+        syscall_dispatch(f);
         return;
     }
+    if (f->vector >= IRQ_BASE_VECTOR) {
+        irq_dispatch(f); // donanım kesmesi (timer, klavye...)
+        // Sonsuz döngüdeki bir program da Ctrl+C / kill ile durdurulabilsin
+        if (from_user && task_current()->kill_requested) process_exit(130);
+        return;
+    }
+    if (from_user) user_fault(f);
 
     // Breakpoint (int3) zararsızdır: logla ve kaldığın yerden devam et.
     if (f->vector == 3) {

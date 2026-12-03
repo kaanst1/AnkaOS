@@ -21,6 +21,7 @@
 #include "store.h"
 #include "ahci.h"
 #include "pci.h"
+#include "process.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -351,20 +352,23 @@ static void cmd_windows(int argc, char **argv) {
     kprintf("  fare: %lu bayt, %lu paket, %lu atılan bayt\n", seen, packets, dropped);
 }
 
+static void print_padded(const char *name, const char *suffix, int width);
+
 static void cmd_ps(int argc, char **argv) {
     (void)argc; (void)argv;
-    static const char *states[] = { "hazır", "çalışıyor", "uyuyor", "bitti" };
+    static const char *states[] = { "hazır", "çalışıyor", "uyuyor", "bitti", "askıda" };
     struct task_info t[32];
     int n = sched_list(t, 32);
     uint64_t now = timer_ticks();
     console_set_color(COLOR_DIM);
-    kprintf("  %-4s %-12s %-10s %10s %6s\n", "ID", "AD", "DURUM", "CPU (ms)", "CPU %");
+    kprintf("  %-4s %-12s %-6s %-10s %10s %6s\n", "ID", "AD", "MOD", "DURUM", "CPU (ms)", "CPU %");
     console_set_color(COLOR_TEXT);
     for (int i = 0; i < n; i++) {
         uint64_t life = now - t[i].created_tick;
         uint64_t pct = life ? t[i].cpu_ticks * 100 / life : 0;
-        kprintf("  %-4lu %-12s %-10s %10lu %5lu%%\n", t[i].id, t[i].name, states[t[i].state],
-                t[i].cpu_ticks * 1000 / TIMER_HZ, pct);
+        kprintf("  %-4lu %-12s %-6s ", t[i].id, t[i].name, t[i].is_user ? "ring3" : "kernel");
+        print_padded(states[t[i].state], "", 10);
+        kprintf(" %10lu %5lu%%\n", t[i].cpu_ticks * 1000 / TIMER_HZ, pct);
     }
     kprintf("  %d görev, %lu bağlam değişimi\n", n, sched_switch_count());
 }
@@ -725,6 +729,38 @@ static void cmd_help(int argc, char **argv) {
 
 // ---- çalıştırma --------------------------------------------------------------
 
+// Programı ayrı bir süreçte (ring 3) başlatır ve bitmesini bekler. Ctrl+C programı durdurur.
+static void run_program(const char *path, int argc, char **argv) {
+    int code = 0;
+    volatile bool done = false;
+    const char *err = NULL;
+    keyboard_take_ctrl_c();     // eski bayrağı temizle
+    struct task *t = process_spawn(path, argc, argv, cwd, &code, &done, &err);
+    if (!t) {
+        console_set_color(COLOR_ERR);
+        kprintf("%s: %s\n", argv[0], err);
+        console_set_color(COLOR_TEXT);
+        return;
+    }
+    uint64_t id = t->id;        // t, program bitince serbest bırakılır: sonra kullanma
+    bool interrupted = false;
+    while (!done) {
+        if (!interrupted && keyboard_take_ctrl_c()) {
+            interrupted = true;
+            task_kill(id);
+        }
+        task_sleep_ms(10);
+    }
+    keyboard_flush();           // programın okumadığı tuşlar shell'e kalmasın
+    console_set_color(COLOR_TEXT);
+    if (interrupted) kprintf("^C\n");
+    if (code != 0) {
+        console_set_color(COLOR_DIM);
+        kprintf("[%s çıkış kodu %d]\n", argv[0], code);
+        console_set_color(COLOR_TEXT);
+    }
+}
+
 static void execute(void) {
     // Satırı UTF-8'e çevir ve boşluklardan böl
     static char buf[LINE_MAX * 3 + 1];
@@ -747,10 +783,21 @@ static void execute(void) {
             return;
         }
     }
+    // Yerleşik değil: /bin altında (ya da verilen yolda) bir program mı?
+    char path[VFS_PATH_MAX];
+    bool has_slash = false;
+    for (const char *p = argv[0]; *p; p++) if (*p == '/') has_slash = true;
+    ksnprintf(path, sizeof path, has_slash ? "%s" : "/bin/%s", argv[0]);
+    struct vnode *prog;
+    if (vfs_resolve(cwd, path, &prog) == VFS_OK && prog->type == VFS_FILE) {
+        run_program(path, argc, argv);
+        return;
+    }
+
     console_set_color(COLOR_ERR);
     kprintf("Bilinmeyen komut: %s", argv[0]);
     console_set_color(COLOR_TEXT);
-    kprintf(" (komutlar için: help)\n");
+    kprintf(" (komutlar için: help, programlar için: ls /bin)\n");
 }
 
 static void add_history(void) {

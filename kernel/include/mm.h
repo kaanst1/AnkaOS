@@ -35,6 +35,14 @@ void vmm_init(void);
 bool vmm_map(uint64_t virt, uint64_t phys, uint64_t flags);
 uint64_t vmm_unmap(uint64_t virt);           // eşlenmiş fiziksel adresi döner (yoksa 0)
 uint64_t vmm_translate(uint64_t virt);       // sanal -> fiziksel (eşlenmemişse 0)
+// Adres alanları (her kullanıcı programının kendi PML4'ü; değer = PML4'ün fiziksel adresi)
+uint64_t vmm_kernel_space(void);
+uint64_t vmm_space_create(void);                     // alt yarı boş, üst yarı kernel
+void vmm_space_destroy(uint64_t space);              // alt yarıdaki her şeyi serbest bırakır
+void vmm_space_activate(uint64_t space);             // CR3'e yükle
+bool vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags);
+// Kullanıcıdan gelen işaretçi aralığı şu anki adres alanında erişilebilir mi?
+bool vmm_user_ok(uint64_t virt, uint64_t len, bool write);
 // Donanım register alanını (MMIO) önbelleksiz eşler, sanal adresini döner (başarısızsa NULL)
 volatile void *vmm_map_mmio(uint64_t phys, uint64_t size);
 

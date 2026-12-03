@@ -34,6 +34,12 @@ Disk biçimi bilerek basit: dosya sisteminin anlık görüntüsü bir **tar arş
 yazılır, sektör 0'daki süper blok (CRC32'li) geçerli yuvayı gösterir. Yazma yarıda kesilirse ya da görüntü
 bozulursa önceki görüntüye dönülür. Görüntü Mac'te `tar -tvf` ile okunabilir.
 
+**Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
+(ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi
+değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Örnekler: `merhaba`, `bilgi`, `sayac`,
+`tahmin`, `not`, `hata oku|yaz|null|cli|syscall|sonsuz` (kasıtlı kural ihlalleri). Yeni program yazmak
+için `user/programs/` altına bir `.c` dosyası ekle (`#include "anka.h"`); `make` onu `/bin`'e koyar.
+
 **Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
 pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
 `ps` görevleri ve CPU kullanımını gösterir, `kill <id>` bir görevi durdurur.
@@ -89,6 +95,10 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/pci.c` | PCI veri yolu taraması (`lspci`) |
 | `kernel/src/ahci.c` | AHCI/SATA disk sürücüsü (DMA, sektör okuma/yazma) |
 | `kernel/src/store.c` | Kalıcılık: iki yuvalı, CRC32'li anlık görüntü (süper blok + tar) |
+| `kernel/src/process.c` | ELF yükleyici, kullanıcı adres alanı, ring 3'e geçiş, program çıkışı |
+| `kernel/src/syscall.c` | Sistem çağrıları (`int 0x80`), kullanıcı işaretçisi doğrulama |
+| `kernel/src/format.c` | printf biçimlendirici (kernel ve kullanıcı kütüphanesi ortak) |
+| `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc) ve programlar |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
@@ -108,7 +118,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] APIC + I/O APIC (ACPI MADT), kesintili multitasking (`ps`, `demo`, `kill`)
 - [x] RAM dosya sistemi + initrd (dosya komutları, `echo >` yönlendirme)
 - [x] Diske kalıcı yazma: PCI + AHCI sürücüsü, iki yuvalı anlık görüntü, otomatik sync, `kapat`
-- [ ] User space, ayrı programlar
+- [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
+- [ ] Shell'i user space'e taşıma
 
 ## Lisanslar
 

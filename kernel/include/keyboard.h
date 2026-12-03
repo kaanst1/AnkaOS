@@ -22,3 +22,5 @@ bool keyboard_has_key(void);
 uint32_t keyboard_getkey(void);    // tuş gelene kadar bekler (CPU uyur)
 void keyboard_set_layout(enum kbd_layout layout);
 enum kbd_layout keyboard_get_layout(void);
+bool keyboard_take_ctrl_c(void);   // Ctrl+C basıldıysa true döner ve bayrağı temizler
+void keyboard_flush(void);         // bekleyen tuşları at

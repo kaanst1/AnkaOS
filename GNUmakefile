@@ -67,12 +67,39 @@ build/%.S.o: kernel/src/%.S
 $(KERNEL): $(OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@
 
+# --- Kullanıcı programları (ring 3): user/programs/*.c -> build/bin/<ad> ---
+# SSE/FPU yok: zamanlayıcı görev değişiminde FPU durumunu kaydetmiyor
+USER_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe -ffreestanding -fno-stack-protector \
+               -fno-pic -fno-pie -fno-lto -m64 -march=x86-64 -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+               -Iuser/include -Ikernel/include -MMD -MP
+USER_LIB   := build/user/crt0.o build/user/anka.o build/user/format.o
+USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))
+-include $(wildcard build/user/*.d)
+
+build/user/crt0.o: user/lib/crt0.S
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/anka.o: user/lib/anka.c
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/format.o: kernel/src/format.c     # kernel ile ortak printf biçimlendiricisi
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/prog_%.o: user/programs/%.c
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/bin/%: build/user/prog_%.o $(USER_LIB) user/linker.ld
+	@mkdir -p build/bin
+	$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld $(USER_LIB) $< -o $@
+
 # --- initrd: rootfs/ klasörü ustar arşivi olarak (Limine modülü) ---
 # COPYFILE_DISABLE: macOS'un ._ dosyalarını ekleme; ustar: pax başlıkları olmasın
 INITRD := build/initrd.tar
-$(INITRD): $(shell find rootfs -type f)
-	@mkdir -p build
-	COPYFILE_DISABLE=1 tar --format=ustar --exclude .DS_Store --exclude .keep -cf $@ -C rootfs .
+$(INITRD): $(shell find rootfs -type f) $(USER_PROGS)
+	@rm -rf build/initrd_root && mkdir -p build/initrd_root/bin
+	cp -R rootfs/. build/initrd_root/
+	cp $(USER_PROGS) build/initrd_root/bin/
+	COPYFILE_DISABLE=1 tar --format=ustar --exclude .DS_Store --exclude .keep -cf $@ -C build/initrd_root .
 
 # --- Bootable ISO (BIOS + UEFI) ---
 $(ISO): $(KERNEL) $(INITRD) limine.conf vendor/limine/limine

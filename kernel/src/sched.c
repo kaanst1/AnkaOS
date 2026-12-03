@@ -10,6 +10,7 @@
 #include "timer.h"
 #include "mm.h"
 #include "kprintf.h"
+#include "gdt.h"
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 extern void task_trampoline(void);
@@ -49,7 +50,7 @@ void sched_init(void) {
     idle_task = task_create("idle", idle_fn, NULL, false);
 }
 
-struct task *task_create(const char *name, task_fn fn, void *arg, bool killable) {
+static struct task *create(const char *name, task_fn fn, void *arg, bool killable, enum task_state st) {
     struct task *t = kzalloc(sizeof *t);
     if (!t) return NULL;
     t->stack = kmalloc(TASK_STACK_SIZE);
@@ -59,6 +60,7 @@ struct task *task_create(const char *name, task_fn fn, void *arg, bool killable)
     //   [üst-8]  task_trampoline (ret adresi)
     //   [üst-16] rbx  [üst-24] rbp  [üst-32] r12=fn  [üst-40] r13=arg  [üst-48] r14  [üst-56] r15
     uint64_t top = ((uint64_t)t->stack + TASK_STACK_SIZE) & ~0xFULL;
+    t->kstack_top = top;
     uint64_t *sp = (uint64_t *)top;
     *--sp = (uint64_t)task_trampoline;
     *--sp = 0;                  // rbx
@@ -70,7 +72,7 @@ struct task *task_create(const char *name, task_fn fn, void *arg, bool killable)
     t->rsp = (uint64_t)sp;
 
     copy_name(t->name, name);
-    t->state = TASK_READY;
+    t->state = st;
     t->killable = killable;
     t->created_tick = timer_ticks();
 
@@ -118,8 +120,25 @@ static void schedule(void) {
     next->state = TASK_RUNNING;
     current = next;
     switches++;
+    // Yeni görevin adres alanına geç; kullanıcı programıysa ring 3 kesmeleri onun kernel stack'ine gelsin
+    vmm_space_activate(next->space ? next->space : vmm_kernel_space());
+    if (next->is_user) gdt_set_kernel_stack(next->kstack_top);
     context_switch(&old->rsp, next->rsp);
     // Buraya, "old" görevi yeniden seçildiğinde dönülür
+}
+
+struct task *task_create(const char *name, task_fn fn, void *arg, bool killable) {
+    return create(name, fn, arg, killable, TASK_READY);
+}
+
+struct task *task_create_suspended(const char *name, task_fn fn, void *arg, bool killable) {
+    return create(name, fn, arg, killable, TASK_SUSPENDED);
+}
+
+void task_resume(struct task *t) {
+    uint64_t f = irq_save();
+    if (t->state == TASK_SUSPENDED) t->state = TASK_READY;
+    irq_restore(f);
 }
 
 void sched_tick(void) {
@@ -184,6 +203,7 @@ int sched_list(struct task_info *out, int max) {
             out[n].state = t->state;
             out[n].cpu_ticks = t->cpu_ticks;
             out[n].created_tick = t->created_tick;
+            out[n].is_user = t->is_user;
             n++;
         }
         t = t->next;

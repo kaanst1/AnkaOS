@@ -2,10 +2,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 
-// Desteklenen: %d %i %u %x %X %p %s %c %%
-// Bayraklar: '-' (sola yasla), '0' (sıfırla doldur), genişlik, uzunluk: l ll z
-int kvsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
-int ksnprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+#include "format.h"
 
 // Hem seri porta hem ekrandaki konsola yazar.
 int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -14,3 +11,4 @@ int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void klog_ok(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void klog_warn(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void klog_err(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void kputs(const char *str);   // uzunluk sınırsız ham metin (ekran + seri)

@@ -71,6 +71,7 @@ static bool shift_l, shift_r, ctrl, alt, altgr, caps, extended;
 #define BUF_SIZE 128
 static volatile uint32_t buffer[BUF_SIZE];
 static volatile uint32_t head, tail;
+static volatile bool ctrl_c_flag;   // Ctrl+C basıldı (tampondan bağımsız; çalışan programı durdurmak için)
 
 static void push_key(uint32_t key) {
     uint32_t next = (head + 1) % BUF_SIZE;
@@ -140,6 +141,7 @@ static void keyboard_irq(struct interrupt_frame *frame) {
 
     // Ctrl+harf -> kontrol karakteri (tuşun US konumundaki harfine göre)
     if (ctrl && us_normal[code] >= 'a' && us_normal[code] <= 'z') {
+        if (us_normal[code] == 'c') ctrl_c_flag = true;
         push_key(us_normal[code] - 'a' + 1);
         return;
     }
@@ -170,3 +172,11 @@ uint32_t keyboard_getkey(void) {
 
 void keyboard_set_layout(enum kbd_layout l) { layout = l; }
 enum kbd_layout keyboard_get_layout(void) { return layout; }
+
+bool keyboard_take_ctrl_c(void) {
+    bool v = ctrl_c_flag;
+    ctrl_c_flag = false;
+    return v;
+}
+
+void keyboard_flush(void) { tail = head; }

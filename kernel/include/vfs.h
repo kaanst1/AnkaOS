@@ -50,10 +50,12 @@ void vfs_stats(struct vfs_stats *out);
 
 // ustar arşivini köke açar; yüklenen dosya sayısını döner (hata: negatif)
 int vfs_load_tar(const void *data, uint64_t size);
+// Sadece yolu prefix ile başlayan girdileri yükler (ör. "bin/"); varolan dosyaların üstüne yazar
+int vfs_load_tar_prefix(const void *data, uint64_t size, const char *prefix);
 
 // Her değişiklikte artan sayaç (kalıcılık katmanı "kaydedilmemiş değişiklik var mı" diye bakar)
 uint64_t vfs_generation(void);
 // Kök hariç her şeyi siler
 void vfs_clear(void);
-// Tüm ağacı ustar arşivi olarak dışa aktarır (/tmp hariç). *out heap'ten; kfree ile bırak.
+// Tüm ağacı ustar arşivi olarak dışa aktarır (/tmp ve /bin hariç: geçici ve sistem dosyaları). *out heap'ten; kfree ile bırak.
 int vfs_export_tar(uint8_t **out, uint64_t *size);
