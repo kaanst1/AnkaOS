@@ -19,8 +19,12 @@ make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
 
+**Masaüstü:** Üst çubuktaki **Terminal / Sistem / Hakkında** düğmeleri uygulamaları açar; öndeki pencerenin
+düğmesine tekrar basınca küçülür. Pencereler başlık çubuğundan sürüklenir, tıklanan öne gelir. Başlıktaki
+düğmeler: kırmızı kapat, sarı küçült, yeşil tam ekran (terminal). Terminalden de açılabilir: `open sistem`,
+`windows` açık pencereleri listeler. Üst çubukta saat Mac'in yerel saatini gösterir.
+
 **Fare:** QEMU penceresine tıklayınca fare AnkaOS'a geçer (macOS'ta geri almak için Ctrl+Option+G).
-Terminal penceresini başlık çubuğundan tutup sürükleyebilirsin. Üst çubukta saat Mac'in yerel saatini gösterir.
 
 ## Mark ile konuşmak (AI)
 
@@ -46,8 +50,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | Yol | Ne |
 |---|---|
 | `kernel/src/main.c` | Giriş noktası (`kmain`), açılış sırası |
-| `kernel/src/gfx.c` | Piksel/dikdörtgen/glif/metin çizimi, fare imleci (sprite), UTF-8 çözücü |
-| `kernel/src/console.c` | Pencere içi metin konsolu (hücre tamponu, kaydırma) |
+| `kernel/src/gfx.c` | Surface (piksel tamponu) ve kırpmalı çizim: dikdörtgen, gölge, daire, blit, glif/metin |
+| `kernel/src/console.c` | Terminal penceresinin metin konsolu (hücre tamponu, kaydırma, yeniden boyutlanma) |
 | `kernel/src/kprintf.c` | `kprintf`, `ksnprintf`, renkli `klog_ok/warn/err` |
 | `kernel/src/font.c`, `font_data.c` | Spleen 8x16 font (ASCII + Türkçe), `tools/bdf2c.py` ile üretilir |
 | `kernel/src/serial.c` | COM1 seri port logu |
@@ -58,7 +62,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
 | `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
 | `kernel/src/ai.c`, `tools/anka_bridge.py` | Mark AI istemcisi (COM2) ve Mac tarafı köprü |
-| `kernel/src/ui.c` | Masaüstü, üst çubuk + saat, pencere çizimi ve sürükleme |
+| `kernel/src/wm.c` | Pencere yöneticisi + compositor: z-sırası, kirli bölgeler, arka tampon, fare olayları |
+| `kernel/src/ui.c` | Masaüstü: duvar kağıdı, üst çubuk (uygulama düğmeleri + saat), Terminal/Sistem/Hakkında |
 | `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
 | `kernel/src/rtc.c` | CMOS gerçek zamanlı saat |
 | `kernel/src/pmm.c` | Fiziksel bellek: Limine bellek haritası + bitmap, 4 KiB sayfalar |
@@ -78,7 +83,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] PS/2 fare + imleç, sürüklenebilir terminal penceresi, üst çubukta saat (RTC)
 - [x] Mark cevaplarında kelime kaydırma
 - [x] Fiziksel/sanal bellek yönetimi, kernel heap (`mem`, `memtest` komutları)
-- [ ] Gerçek pencere yöneticisi (birden fazla pencere, odak, kapatma)
+- [x] Pencere yöneticisi + compositor: çoklu pencere, odak, sürükleme, kapat/küçült/tam ekran, görev çubuğu
 - [ ] Zamanlayıcı + multitasking
 - [ ] Dosya sistemi, user space, shell
 

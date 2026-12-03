@@ -13,6 +13,7 @@
 #include "ai.h"
 #include "ui.h"
 #include "mm.h"
+#include "mouse.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -283,6 +284,20 @@ static void cmd_memtest(int argc, char **argv) {
     }
 }
 
+static void cmd_open(int argc, char **argv) {
+    if (argc < 2 || !ui_open(argv[1])) {
+        kprintf("Kullanım: open terminal|sistem|hakkinda\n");
+    }
+}
+
+static void cmd_windows(int argc, char **argv) {
+    (void)argc; (void)argv;
+    ui_list_windows();
+    uint64_t seen, dropped, packets;
+    mouse_debug(&seen, &dropped, &packets);
+    kprintf("  fare: %lu bayt, %lu paket, %lu atılan bayt\n", seen, packets, dropped);
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     kprintf("Yeniden başlatılıyor...\n");
@@ -315,6 +330,8 @@ static const struct command commands[] = {
     { "mark",    "Mark (ANKA) ile konuş: mark [soru]",  cmd_mark },
     { "mem",     "bellek kullanımı",                   cmd_mem },
     { "memtest", "kmalloc/kfree stres testi",          cmd_memtest },
+    { "open",    "pencere aç: open sistem|hakkinda",   cmd_open },
+    { "windows", "açık pencereleri listeler",          cmd_windows },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
     { "reboot",  "bilgisayarı yeniden başlatır",       cmd_reboot },
@@ -379,7 +396,11 @@ static uint32_t wait_key(void) {
     bool on = true;
     uint64_t next_blink = timer_ticks() + TIMER_HZ / 2;
     console_set_cursor(true);
-    while (!keyboard_has_key()) {
+    for (;;) {
+        if (keyboard_has_key()) {
+            if (ui_terminal_focused()) break;
+            keyboard_getkey(); // odak başka pencerede: tuş terminale gitmez
+        }
         if (timer_ticks() >= next_blink) {
             on = !on;
             console_set_cursor(on);

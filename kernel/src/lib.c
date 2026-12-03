@@ -1,17 +1,32 @@
 // GCC freestanding modda bile bu dört fonksiyonu çağırabilir; libc olmadığı için biz sağlıyoruz.
+// memcpy/memset, hizalı durumda 8'er bayt kopyalar (compositor büyük blokları sık kopyalıyor).
 #include <stddef.h>
 #include <stdint.h>
 
 void *memcpy(void *restrict dest, const void *restrict src, size_t n) {
     uint8_t *d = dest;
     const uint8_t *s = src;
-    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    if ((((uintptr_t)d | (uintptr_t)s) & 7) == 0) {
+        uint64_t *d8 = (uint64_t *)d;
+        const uint64_t *s8 = (const uint64_t *)s;
+        for (; n >= 8; n -= 8) *d8++ = *s8++;
+        d = (uint8_t *)d8;
+        s = (const uint8_t *)s8;
+    }
+    while (n--) *d++ = *s++;
     return dest;
 }
 
 void *memset(void *s, int c, size_t n) {
     uint8_t *p = s;
-    for (size_t i = 0; i < n; i++) p[i] = (uint8_t)c;
+    if (((uintptr_t)p & 7) == 0) {
+        uint64_t v = (uint8_t)c;
+        v |= v << 8; v |= v << 16; v |= v << 32;
+        uint64_t *p8 = (uint64_t *)p;
+        for (; n >= 8; n -= 8) *p8++ = v;
+        p = (uint8_t *)p8;
+    }
+    while (n--) *p++ = (uint8_t)c;
     return s;
 }
 

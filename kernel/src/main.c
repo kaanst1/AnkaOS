@@ -87,7 +87,6 @@ void kmain(void) {
 
     struct limine_framebuffer *fb = framebuffer_request.response->framebuffers[0];
     gfx_init(fb);
-    ui_init();
 
     console_set_color(UI_COLOR_ANKA);
     kprintf("AnkaOS v%s\n", ANKAOS_VERSION);
@@ -126,6 +125,10 @@ void kmain(void) {
         else klog_err("Kernel heap öz-testi başarısız");
     }
 
+    // Pencere yöneticisi heap'e ihtiyaç duyuyor: buraya kadarki loglar konsolda birikti
+    if (ui_init()) klog_ok("Pencere yöneticisi hazır (compositor, %ux%u)", gfx_width(), gfx_height());
+    else klog_err("Pencere yöneticisi başlatılamadı (bellek yetersiz?)");
+
     pic_init();
     klog_ok("PIC yeniden eşlendi (IRQ 0-15 -> vektör 32-47)");
 
@@ -136,7 +139,7 @@ void kmain(void) {
     timer_sleep_ms(10); // timer gerçekten tıklıyor mu?
     klog_ok("PIT timer: %u Hz, %lu tick sayıldı", TIMER_HZ, timer_ticks());
     klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
-    if (mouse) klog_ok("PS/2 fare hazır (pencereyi başlık çubuğundan sürükleyebilirsin)");
+    if (mouse) klog_ok("PS/2 fare hazır (pencereleri sürükle, üst çubuktan uygulama aç)");
     else klog_warn("PS/2 fare bulunamadı");
 
     ai_init();

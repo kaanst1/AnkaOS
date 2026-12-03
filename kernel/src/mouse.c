@@ -20,6 +20,7 @@ static volatile bool changed;
 static int64_t max_x, max_y;
 
 static uint8_t packet[3];
+static volatile uint64_t bytes_seen, bytes_dropped, packets_ok;
 static int packet_idx;
 
 // Denetleyiciye yazmadan önce giriş tamponunun boşalmasını bekle
@@ -49,15 +50,21 @@ static bool mouse_cmd(uint8_t cmd) {
 static void mouse_irq(struct interrupt_frame *frame) {
     (void)frame;
     uint8_t b = inb(PS2_DATA);
+    bytes_seen++;
 
+    // Geç gelen komut onayı (ACK, 0xFA): 3. biti 1 olduğu için paket başı sanılıp
+    // ilk gerçek paketi bozuyordu. Paket başında ACK'ı yok say (taşma bitleri dolu
+    // olduğundan gerçek bir paket başı olsa da zaten atılırdı).
+    if (packet_idx == 0 && b == 0xFA) { bytes_dropped++; return; }
     // Senkron: ilk baytın 3. biti her zaman 1; değilse paketin ortasındayız, at.
-    if (packet_idx == 0 && !(b & 0x08)) return;
+    if (packet_idx == 0 && !(b & 0x08)) { bytes_dropped++; return; }
     packet[packet_idx++] = b;
     if (packet_idx < 3) return;
     packet_idx = 0;
 
     uint8_t flags = packet[0];
-    if (flags & 0xC0) return; // taşma: güvenilmez paket
+    if (flags & 0xC0) { bytes_dropped += 3; return; } // taşma: güvenilmez paket
+    packets_ok++;
 
     int64_t dx = (int64_t)packet[1] - ((flags & 0x10) ? 256 : 0);
     int64_t dy = (int64_t)packet[2] - ((flags & 0x20) ? 256 : 0);
@@ -108,4 +115,10 @@ bool mouse_poll(struct mouse_state *out) {
     out->buttons = mbuttons;
     if (flags & 0x200) irq_enable();      // önceden açıksa geri aç
     return true;
+}
+
+void mouse_debug(uint64_t *seen, uint64_t *dropped, uint64_t *packets) {
+    *seen = bytes_seen;
+    *dropped = bytes_dropped;
+    *packets = packets_ok;
 }
