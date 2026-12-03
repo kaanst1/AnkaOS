@@ -2,3 +2,4 @@ build/
 vendor/
 *.iso
 .DS_Store
+__pycache__/
