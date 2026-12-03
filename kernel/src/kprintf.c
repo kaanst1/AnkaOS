@@ -9,7 +9,11 @@
 #define COLOR_WARN  0xFFD166
 #define COLOR_ERR   0xEF476F
 
+// Kullanıcı kabuğu bir çekirdek komutunu pipe'a yönlendirilmiş çalıştırırken (kcmd) çıktı oraya gider
+bool (*kprintf_redirect)(const char *s);
+
 static void write_both(const char *s) {
+    if (kprintf_redirect && kprintf_redirect(s)) return;
     serial_write(s);
     console_write(s);
 }

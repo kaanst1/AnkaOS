@@ -17,6 +17,8 @@
 #include "ui.h"
 #include "shell.h"
 #include "irq.h"
+#include "handle.h"
+#include "net.h"
 
 #define EFAULT  -14   // geçersiz işaretçi
 #define EINVAL  -22
@@ -77,6 +79,11 @@ static bool copy_user_string(uint64_t uptr, char *out, size_t max) {
 
 static int64_t sys_write(uint64_t buf, uint64_t len) {
     if (len > 1 << 20 || !vmm_user_ok(buf, len, false)) return EFAULT;
+    struct task *t = task_current();
+    if (t->stdout_h >= 0) {                     // çıktı bir pipe'a yönlendirilmiş
+        struct handle *h = handle_get(t, t->stdout_h, H_PIPE_W);
+        return h ? pipe_write(h->obj, (const void *)buf, len) : EBADF;
+    }
     char chunk[513];
     uint64_t done = 0;
     while (done < len) {
@@ -204,7 +211,7 @@ static int copy_user_argv(uint64_t uargv, uint64_t argc, char bufs[][128], char 
     return 0;
 }
 
-static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc) {
+static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc, uint64_t in_p1, uint64_t out_p1) {
     char path[VFS_PATH_MAX];
     char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
     if (!bufs) return ENOMEM;
@@ -216,7 +223,8 @@ static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc) {
         st->heap_allocated = true;
         const char *err;
         struct task *self = task_current();
-        if (!process_spawn(path, (int)argc, argv, self->cwd, st, &err)) {
+        // stdin/stdout handle+1 olarak gelir (0 = klavye/ekran)
+        if (!process_spawn(path, (int)argc, argv, self->cwd, st, &err, self, (int)in_p1 - 1, (int)out_p1 - 1)) {
             kfree(st);
             r = VFS_ENOENT;
         } else {
@@ -350,12 +358,31 @@ static int64_t sys_unlink(uint64_t upath, uint64_t recursive) {
 
 // ---- çekirdek komutları ---------------------------------------------------------
 
+// kcmd sırasında çekirdek komutunun çıktısı (kprintf) çağıranın stdout pipe'ına gider
+static struct task *redirect_task;
+
+static bool kcmd_redirect(const char *s) {
+    struct task *t = task_current();
+    if (t != redirect_task || t->stdout_h < 0) return false;
+    struct handle *h = handle_get(t, t->stdout_h, H_PIPE_W);
+    if (!h) return false;
+    size_t n = 0;
+    while (s[n]) n++;
+    pipe_write(h->obj, s, n);
+    return true;
+}
+
 static int64_t sys_kcmd(uint64_t uargv, uint64_t argc) {
     char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
     if (!bufs) return ENOMEM;
     char *argv[USER_MAX_ARGS];
     int64_t r = copy_user_argv(uargv, argc, bufs, argv);
-    if (r == 0) r = shell_kernel_command((int)argc, argv) ? 0 : ENOKCMD;
+    if (r == 0) {
+        struct task *t = task_current();
+        if (t->stdout_h >= 0) { redirect_task = t; kprintf_redirect = kcmd_redirect; }
+        r = shell_kernel_command((int)argc, argv) ? 0 : ENOKCMD;
+        if (redirect_task == t) { kprintf_redirect = NULL; redirect_task = NULL; }
+    }
     kfree(bufs);
     return r;
 }
@@ -363,6 +390,99 @@ static int64_t sys_kcmd(uint64_t uargv, uint64_t argc) {
 static int64_t sys_kcmd_list(uint64_t ubuf, uint64_t size) {
     if (size == 0 || size > 65536 || !vmm_user_ok(ubuf, size, true)) return EFAULT;
     return shell_kernel_command_list((char *)ubuf, (int)size);
+}
+
+// ---- ağ (soketler) ve pipe'lar -----------------------------------------------------
+
+struct anka_netinfo {
+    uint8_t up, configured, mac[6];
+    uint32_t ip, mask, gateway, dns;
+    uint64_t rx_packets, tx_packets;
+};
+
+static int64_t sys_lookup(uint64_t uhost, uint64_t uip) {
+    char host[128];
+    if (!copy_user_string(uhost, host, sizeof host)) return EFAULT;
+    if (!vmm_user_ok(uip, 4, true)) return EFAULT;
+    ip4_t ip;
+    if (!net_cfg.configured || !net_lookup(host, &ip)) return -1;
+    *(uint32_t *)uip = ip;
+    return 0;
+}
+
+static int64_t sys_connect(uint64_t ip, uint64_t port, uint64_t timeout) {
+    if (!net_cfg.configured || port == 0 || port > 65535) return -1;
+    if (timeout == 0 || timeout > 30000) timeout = 5000;
+    struct tcp_conn *c = tcp_connect((ip4_t)ip, (uint16_t)port, timeout);
+    if (!c) return -1;
+    int h = handle_alloc(task_current(), H_TCP, c);
+    if (h < 0) tcp_close(c);
+    return h;
+}
+
+static int64_t sys_send(uint64_t h, uint64_t buf, uint64_t len) {
+    struct handle *e = handle_get(task_current(), (int)h, H_TCP);
+    if (!e) return EBADF;
+    if (len > 1 << 20 || !vmm_user_ok(buf, len, false)) return EFAULT;
+    return tcp_send(e->obj, (const void *)buf, len) ? (int64_t)len : -1;
+}
+
+static int64_t sys_recv(uint64_t h, uint64_t buf, uint64_t max, uint64_t timeout) {
+    struct handle *e = handle_get(task_current(), (int)h, H_TCP);
+    if (!e) return EBADF;
+    if (max > 1 << 20 || !vmm_user_ok(buf, max, true)) return EFAULT;
+    // Küçük dilimlerle bekle ki Ctrl+C / kill hemen etkili olsun
+    for (uint64_t waited = 0; ; waited += 100) {
+        check_killed();
+        int64_t r = tcp_recv(e->obj, (void *)buf, max, 100);
+        if (r != -2 || waited + 100 >= timeout) return r;
+    }
+}
+
+static int64_t sys_pipe(uint64_t uends) {
+    if (!vmm_user_ok(uends, 8, true)) return EFAULT;
+    struct task *t = task_current();
+    struct pipe *p = pipe_create();
+    if (!p) return ENOMEM;
+    int r = handle_alloc(t, H_PIPE_R, p);
+    if (r < 0) { kfree(p); return r; }
+    int w = handle_alloc(t, H_PIPE_W, p);
+    if (w < 0) { handle_close(t, r); return w; }   // okuma ucu kapanınca pipe da silinir
+    ((int *)uends)[0] = r;
+    ((int *)uends)[1] = w;
+    return 0;
+}
+
+static int64_t sys_read(int64_t h, uint64_t buf, uint64_t max, uint64_t nonblock) {
+    if (max > 1 << 20 || !vmm_user_ok(buf, max, true)) return EFAULT;
+    struct task *t = task_current();
+    if (h < 0) {
+        if (t->stdin_h < 0) return 0;          // stdin klavye: boru yoksa EOF
+        h = t->stdin_h;
+    }
+    struct handle *e = handle_get(t, (int)h, H_PIPE_R);
+    if (!e) return EBADF;
+    int64_t r = pipe_read(e->obj, (void *)buf, max, nonblock != 0);
+    check_killed();
+    return r;
+}
+
+static int64_t sys_set_stdout(int64_t h) {
+    struct task *t = task_current();
+    if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
+    t->stdout_h = h < 0 ? -1 : (int)h;
+    return 0;
+}
+
+static int64_t sys_netinfo(uint64_t u) {
+    if (!vmm_user_ok(u, sizeof(struct anka_netinfo), true)) return EFAULT;
+    struct anka_netinfo *n = (void *)u;
+    n->up = net_cfg.up;
+    n->configured = net_cfg.configured;
+    for (int i = 0; i < 6; i++) n->mac[i] = net_cfg.mac[i];
+    n->ip = net_cfg.ip; n->mask = net_cfg.mask; n->gateway = net_cfg.gateway; n->dns = net_cfg.dns;
+    n->rx_packets = net_cfg.rx_packets; n->tx_packets = net_cfg.tx_packets;
+    return 0;
 }
 
 void syscall_dispatch(struct interrupt_frame *f) {
@@ -383,7 +503,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_TIME:       r = sys_time(f->rdi); break;
     case SYS_KEY_READY:  r = keyboard_has_key(); break;
     case SYS_SBRK:       r = sys_sbrk((int64_t)f->rdi); break;
-    case SYS_SPAWN:      r = sys_spawn(f->rdi, f->rsi, f->rdx); break;
+    case SYS_SPAWN:      r = sys_spawn(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     case SYS_WAIT:       r = sys_wait(f->rdi, f->rsi); break;
     case SYS_KILL:       r = task_kill(f->rdi) ? 0 : -1; break;
     case SYS_CHDIR:      r = sys_chdir(f->rdi); break;
@@ -395,6 +515,16 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_PS:         r = sys_ps(f->rdi, f->rsi); break;
     case SYS_KCMD:       r = sys_kcmd(f->rdi, f->rsi); break;
     case SYS_KCMD_LIST:  r = sys_kcmd_list(f->rdi, f->rsi); break;
+    case SYS_LOOKUP:     r = sys_lookup(f->rdi, f->rsi); break;
+    case SYS_CONNECT:    r = sys_connect(f->rdi, f->rsi, f->rdx); break;
+    case SYS_SEND:       r = sys_send(f->rdi, f->rsi, f->rdx); break;
+    case SYS_RECV:       r = sys_recv(f->rdi, f->rsi, f->rdx, f->r10); break;
+    case SYS_CLOSE:      r = handle_close(task_current(), (int)f->rdi); break;
+    case SYS_PIPE:       r = sys_pipe(f->rdi); break;
+    case SYS_READ:       r = sys_read((int64_t)f->rdi, f->rsi, f->rdx, f->r10); break;
+    case SYS_SET_STDOUT: r = sys_set_stdout((int64_t)f->rdi); break;
+    case SYS_CTRL_C:     r = keyboard_take_ctrl_c(); break;
+    case SYS_NETINFO:    r = sys_netinfo(f->rdi); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

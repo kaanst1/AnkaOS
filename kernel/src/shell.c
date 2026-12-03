@@ -920,7 +920,7 @@ static void run_program(const char *path, int argc, char **argv) {
     struct proc_status st = { 0 };
     const char *err = NULL;
     keyboard_take_ctrl_c();     // eski bayrağı temizle
-    struct task *t = process_spawn(path, argc, argv, cwd, &st, &err);
+    struct task *t = process_spawn(path, argc, argv, cwd, &st, &err, NULL, -1, -1);
     if (!t) {
         console_set_color(COLOR_ERR);
         kprintf("%s: %s\n", argv[0], err);

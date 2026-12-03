@@ -6,6 +6,7 @@
 #include "gdt.h"
 #include "irq.h"
 #include "kprintf.h"
+#include "handle.h"
 
 extern void enter_user(uint64_t rip, uint64_t rsp, uint64_t argc, uint64_t argv) __attribute__((noreturn));
 
@@ -110,7 +111,8 @@ static void process_start(void *arg) {
 }
 
 struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
-                           struct proc_status *status, const char **err) {
+                           struct proc_status *status, const char **err,
+                           struct task *io_from, int in_h, int out_h) {
     struct vnode *f;
     if (vfs_resolve(cwd, path, &f) != VFS_OK || f->type != VFS_FILE) { *err = "program bulunamadı"; return NULL; }
 
@@ -172,13 +174,21 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     t->status = status;
     // Kullanıcı heap'i programın son bölümünden sonraki sayfa sınırında başlar (sbrk)
     t->brk_start = t->brk_end = (image_end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    // Standart giriş/çıkış: ebeveynin verdiği pipe uçları (çocuk çalışmaya başlamadan önce)
+    if (io_from && in_h >= 0) t->stdin_h = handle_dup_to(io_from, in_h, t);
+    if (io_from && out_h >= 0) t->stdout_h = handle_dup_to(io_from, out_h, t);
+    if (t->stdin_h < -1) t->stdin_h = -1;
+    if (t->stdout_h < -1) t->stdout_h = -1;
     task_resume(t);
     return t;
 }
 
 void process_exit(int code) {
-    irq_disable();
     struct task *t = task_current();
+    // Açık bağlantı ve pipe uçlarını kapat (TCP kapanışı biraz bekleyebilir: kesmeler açık olmalı)
+    __asm__ volatile ("sti");
+    handle_close_all(t);
+    irq_disable();
     uint64_t space = t->space;
     // Önce kernel adres alanına geç, sonra programın sayfalarını serbest bırak
     t->space = 0;

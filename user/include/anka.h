@@ -31,6 +31,16 @@
 #define SYS_PS          22
 #define SYS_KCMD        23
 #define SYS_KCMD_LIST   24
+#define SYS_LOOKUP      25
+#define SYS_CONNECT     26
+#define SYS_SEND        27
+#define SYS_RECV        28
+#define SYS_CLOSE       29
+#define SYS_PIPE        30
+#define SYS_READ        31
+#define SYS_SET_STDOUT  32
+#define SYS_CTRL_C      33
+#define SYS_NETINFO     34
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -56,6 +66,13 @@ static inline long syscall4(long n, long a, long b, long c, long d) {
     long r;
     register long r10 __asm__("r10") = d;
     __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "memory");
+    return r;
+}
+static inline long syscall5(long n, long a, long b, long c, long d, long e) {
+    long r;
+    register long r10 __asm__("r10") = d;
+    register long r8 __asm__("r8") = e;
+    __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8) : "memory");
     return r;
 }
 static inline long syscall0(long n) { return syscall4(n, 0, 0, 0, 0); }
@@ -97,6 +114,14 @@ struct anka_task {
     uint64_t cpu_ms;
 };
 
+struct anka_netinfo {
+    uint8_t up, configured, mac[6];
+    uint32_t ip, mask, gateway, dns;     // ağ bayt sırası (ip & 0xFF = ilk oktet)
+    uint64_t rx_packets, tx_packets;
+};
+
+#define E_BORU -32      // pipe'ın okuyanı kalmadı
+
 // Sistem çağrıları
 __attribute__((noreturn)) void exit(int code);
 long write(const char *s, size_t len);
@@ -112,6 +137,22 @@ void set_color(uint32_t rgb);
 void get_time(struct anka_time *out);
 void *sbrk(long inc);
 long spawn(const char *path, char **argv, int argc);      // pid ya da < 0
+// stdin/stdout olarak verilen pipe uçlarıyla başlat (-1: klavye/ekran)
+long spawn_io(const char *path, char **argv, int argc, int in, int out);
+// Ağ
+int net_lookup(const char *host, uint32_t *ip);           // 0 başarılı
+int tcp_connect(uint32_t ip, uint16_t port, uint32_t timeout_ms);   // handle ya da < 0
+long tcp_send(int h, const void *data, size_t len);
+long tcp_recv(int h, void *buf, size_t max, uint32_t timeout_ms);  // 0 kapandı, -1 hata, -2 zaman aşımı
+int close(int h);
+void netinfo(struct anka_netinfo *out);
+// Pipe ve standart giriş/çıkış
+int pipe(int ends[2]);                                    // ends[0] okuma, ends[1] yazma
+long read(int h, void *buf, size_t max, bool nonblock);   // h = -1: stdin. 0 EOF, -11 veri yok
+long read_stdin(void *buf, size_t max);                   // bekleyerek
+int set_stdout(int h);                                    // -1: ekran
+bool ctrl_c_pressed(void);
+extern bool anka_ignore_epipe;   // false ise boru kapanınca write programı sonlandırır (SIGPIPE gibi)
 long wait_pid(long pid, bool block);                     // çıkış kodu; E_CALISIYOR / E_COCUK_YOK
 int kill(long pid);
 int chdir(const char *path);

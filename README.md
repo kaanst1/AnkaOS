@@ -40,9 +40,14 @@ yapar, programları ön planda ya da sonuna `&` koyarak arka planda çalıştır
 geçmiş, tırnaklı argümanlar (`echo "iki kelime" > dosya`). Kernel'e özgü komutlar (`mark`, `disk`,
 `demo`, `open`, `mem`, `kapat`...) `kcmd` sistem çağrısıyla kernel'de çalışır.
 
+**Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
+`komut > dosya`, `komut >> dosya`. Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar,
+renklendirir), `buyuk` (Türkçe kurallarıyla büyük harf), `sirala [-r]`, `bas [n]`, `yaz dosya [-a]`.
+İlk aşama kabuk ya da çekirdek komutu olabilir, sonrakiler `/bin` programları. Ctrl+C tüm hattı durdurur.
+
 **Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
 (ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi
-değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Örnekler: `merhaba`, `bilgi`, `sayac`,
+değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Ağ programları (soket sistem çağrılarıyla): `getir http://... [dosya]`, `hava [şehir]`. Örnekler: `merhaba`, `bilgi`, `sayac`,
 `tahmin`, `not`, `hata oku|yaz|null|cli|syscall|sonsuz` (kasıtlı kural ihlalleri). Yeni program yazmak
 için `user/programs/` altına bir `.c` dosyası ekle (`#include "anka.h"`); `make` onu `/bin`'e koyar.
 
@@ -109,6 +114,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/ahci.c` | AHCI/SATA disk sürücüsü (DMA, sektör okuma/yazma) |
 | `kernel/src/store.c` | Kalıcılık: iki yuvalı, CRC32'li anlık görüntü (süper blok + tar) |
 | `kernel/src/process.c` | ELF yükleyici, kullanıcı adres alanı, ring 3'e geçiş, program çıkışı |
+| `kernel/src/handle.c` | Programların handle tablosu: TCP bağlantıları ve pipe uçları |
 | `kernel/src/syscall.c` | Sistem çağrıları (`int 0x80`), kullanıcı işaretçisi doğrulama |
 | `kernel/src/format.c` | printf biçimlendirici (kernel ve kullanıcı kütüphanesi ortak) |
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
@@ -135,6 +141,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Diske kalıcı yazma: PCI + AHCI sürücüsü, iki yuvalı anlık görüntü, otomatik sync, `kapat`
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
+- [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden
 
 ## Lisanslar

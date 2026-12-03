@@ -16,7 +16,7 @@
 #define SYS_TIME        10  // (struct anka_time *)
 #define SYS_KEY_READY   11  // () -> 1 tuş bekliyor, 0 yok
 #define SYS_SBRK        12  // (artış) -> eski heap sonu ya da negatif hata
-#define SYS_SPAWN       13  // (yol, argv[], argc) -> pid ya da negatif hata
+#define SYS_SPAWN       13  // (yol, argv[], argc, stdin+1, stdout+1) -> pid; 0 = ekran/klavye
 #define SYS_WAIT        14  // (pid, bekle?) -> çıkış kodu; -11 hâlâ çalışıyor; -10 böyle çocuk yok
 #define SYS_KILL        15  // (pid) -> 0 / -1
 #define SYS_CHDIR       16  // (yol)
@@ -28,6 +28,17 @@
 #define SYS_PS          22  // (struct anka_task[], en fazla) -> görev sayısı
 #define SYS_KCMD        23  // (argv[], argc) -> 0; -100 böyle çekirdek komutu yok
 #define SYS_KCMD_LIST   24  // (tampon, boyut): "ad\taçıklama\n" satırları
+
+#define SYS_LOOKUP      25  // (alan_adı, ip4_t *) -> 0 / -1
+#define SYS_CONNECT     26  // (ip, port, zaman_aşımı_ms) -> handle
+#define SYS_SEND        27  // (handle, veri, uzunluk) -> uzunluk / -1
+#define SYS_RECV        28  // (handle, tampon, en fazla, zaman_aşımı_ms) -> bayt; 0 kapandı; -1 hata; -2 zaman aşımı
+#define SYS_CLOSE       29  // (handle)
+#define SYS_PIPE        30  // (int uç[2]) -> 0; uç[0] okuma, uç[1] yazma
+#define SYS_READ        31  // (handle ya da -1=stdin, tampon, en fazla, bekleme_yok?) -> bayt; 0 EOF; -11 veri yok
+#define SYS_SET_STDOUT  32  // (handle ya da -1=ekran) kendi çıktısını yönlendir
+#define SYS_CTRL_C      33  // () -> Ctrl+C basıldıysa 1 (bayrağı temizler)
+#define SYS_NETINFO     34  // (struct anka_netinfo *)
 
 #define SYSCALL_VECTOR 0x80
 

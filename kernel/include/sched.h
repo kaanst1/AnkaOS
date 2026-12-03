@@ -23,6 +23,8 @@ struct task {
     struct proc_status *status;     // program bitince çıkış kodu buraya yazılır (bekleyen ebeveyn için)
     struct proc_status *children;   // bu programın başlattığı (henüz beklenmemiş) çocuklar
     uint64_t brk_start, brk_end;    // kullanıcı heap'i (sbrk)
+    struct handle *handles;         // açık soket/pipe tablosu (kullanıcı programları; handle.c)
+    int stdin_h, stdout_h;          // -1: klavye/ekran, aksi halde handle numarası
     struct task *next;              // dairesel görev listesi
 };
 

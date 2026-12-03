@@ -12,8 +12,10 @@
 
 // path'teki ELF programını yeni bir adres alanında başlatır. Program bitince status->code
 // yazılır ve status->done true olur. Hata olursa NULL döner ve *err'e açıklama yazılır.
+// io_from != NULL ise io_from'un in_h/out_h handle'ları çocuğun stdin/stdout'u olur (-1: ekran/klavye)
 struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
-                           struct proc_status *status, const char **err);
+                           struct proc_status *status, const char **err,
+                           struct task *io_from, int in_h, int out_h);
 
 // Çalışan programı sonlandırır (sistem çağrısından ya da hata işleyicisinden). Geri dönmez.
 void process_exit(int code) __attribute__((noreturn));

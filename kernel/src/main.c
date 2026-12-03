@@ -153,7 +153,7 @@ static void run_user_shell(void) {
         const char *err = NULL;
         char *argv[] = { "kabuk" };
         uint64_t started = timer_ticks();
-        if (!process_spawn("/bin/kabuk", 1, argv, vfs_root(), &st, &err)) {
+        if (!process_spawn("/bin/kabuk", 1, argv, vfs_root(), &st, &err, NULL, -1, -1)) {
             klog_warn("/bin/kabuk başlatılamadı (%s): çekirdek shell'i kullanılıyor", err);
             kprintf("\n");
             shell_run();

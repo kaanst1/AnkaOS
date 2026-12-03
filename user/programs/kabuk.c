@@ -104,20 +104,38 @@ static void add_history(void) {
     history[hist_count++] = copy;
 }
 
-// Boşluklardan böler; çift tırnak içindeki boşluklar korunur
+// Boşluklardan böler; çift tırnak içi korunur. '|', '>' ve '>>' (tırnak dışında) ayrı token olur.
+static char op_pipe[] = "|", op_out[] = ">", op_app[] = ">>";
+
 static int tokenize(char *s, char **argv) {
     int argc = 0;
-    while (*s && argc < MAX_ARGS) {
+    while (*s && argc < MAX_ARGS * 4) {
         while (*s == ' ') s++;
         if (!*s) break;
+        if (*s == '|') { argv[argc++] = op_pipe; s++; continue; }
+        if (*s == '>') {
+            bool app = s[1] == '>';
+            argv[argc++] = app ? op_app : op_out;
+            s += app ? 2 : 1;
+            continue;
+        }
         if (*s == '"') {
             argv[argc++] = ++s;
             while (*s && *s != '"') s++;
+            if (*s) *s++ = '\0';
         } else {
             argv[argc++] = s;
-            while (*s && *s != ' ') s++;
+            while (*s && *s != ' ' && *s != '|' && *s != '>') s++;
+            if (*s == ' ') *s++ = '\0';
+            else if (*s) {          // ayırıcıya bitişik: kelimeyi bitir, ayırıcıyı koru
+                char c = *s;
+                *s = '\0';
+                // ayırıcıyı bir sonraki tura bırakmak için geçici bir kopyaya ihtiyaç yok:
+                // aynı yere geri koyup imleci ilerletmeden döngüye dön
+                if (c == '|') { argv[argc++] = op_pipe; s++; }
+                else { bool app = s[1] == '>'; argv[argc++] = app ? op_app : op_out; s += app ? 2 : 1; }
+            }
         }
-        if (*s) *s++ = '\0';
     }
     return argc;
 }
@@ -350,6 +368,7 @@ static const char *builtins[][2] = {
     { "ps",      "görevler" },
     { "kill",    "görevi durdur: kill <id>" },
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
+    { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -386,12 +405,32 @@ static void cmd_help(void) {
 
 // ---- çalıştırma ------------------------------------------------------------------
 
+static bool program_path(const char *name, char *path, size_t size) {
+    snprintf(path, size, strchr(name, '/') ? "%s" : "/bin/%s", name);
+    struct anka_stat st;
+    return stat(path, &st) == 0 && !st.type;
+}
+
+// Kabuk komutu ya da çekirdek komutu çalıştırır; ikisi de değilse false
+static bool run_internal(int argc, char **argv);
+
 static bool execute(int argc, char **argv) {
     const char *c = argv[0];
     bool background = false;
     if (argc > 1 && !strcmp(argv[argc - 1], "&")) { background = true; argc--; }
 
     if (!strcmp(c, "exit") || !strcmp(c, "çık")) return false;
+    char path[300];
+    if (program_path(c, path, sizeof path)) { run_program(argc, argv, background); return true; }
+    if (!run_internal(argc, argv)) {
+        color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
+        printf(" (help)\n");
+    }
+    return true;
+}
+
+static bool run_internal(int argc, char **argv) {
+    const char *c = argv[0];
     if (!strcmp(c, "help")) cmd_help();
     else if (!strcmp(c, "ls")) cmd_ls(argc, argv);
     else if (!strcmp(c, "cd")) {
@@ -423,15 +462,111 @@ static bool execute(int argc, char **argv) {
     }
     else if (!strcmp(c, "jobs")) cmd_jobs();
     else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
-    else if (run_program(argc, argv, background)) { /* program çalıştı */ }
-    else if (kcmd(argv, argc) == E_KOMUT_YOK) {
-        color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
-        printf(" (help)\n");
-    }
+    else if (kcmd(argv, argc) == E_KOMUT_YOK) return false;
     return true;
 }
 
+// ---- boru hatları: a | b | c > dosya ---------------------------------------------
+// İlk aşama kabuk/çekirdek komutu ya da program olabilir; sonrakiler /bin programları olmalı.
+// "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır.
+
+#define MAX_STAGES 6
+
+static void run_pipeline(char **tok, int ntok) {
+    char **stage_argv[MAX_STAGES + 1];
+    int stage_argc[MAX_STAGES + 1], n = 0;
+    char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
+
+    // Aşamalara böl ve sondaki yönlendirmeyi ayır
+    int start = 0;
+    for (int i = 0; i <= ntok; i++) {
+        bool end = i == ntok || tok[i] == op_pipe || tok[i] == op_out || tok[i] == op_app;
+        if (!end) continue;
+        if (i == start || n == MAX_STAGES) { printf("Boru hattı sözdizimi hatası\n"); return; }
+        stage_argv[n] = &tok[start];
+        stage_argc[n++] = i - start;
+        if (i < ntok && (tok[i] == op_out || tok[i] == op_app)) {
+            if (i + 2 != ntok) { printf("Kullanım: komut > dosya (dosya adı en sonda)\n"); return; }
+            yaz_argv[1] = tok[i + 1];
+            yaz_argv[2] = tok[i] == op_app ? "-a" : NULL;
+            stage_argv[n] = yaz_argv;
+            stage_argc[n++] = tok[i] == op_app ? 3 : 2;
+            break;
+        }
+        start = i + 1;
+    }
+
+    char paths[MAX_STAGES + 1][300];
+    bool internal0 = !program_path(stage_argv[0][0], paths[0], sizeof paths[0]);
+    for (int i = 1; i < n; i++) {
+        if (!program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
+            color(RENK_KIRMIZI);
+            printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları /bin programı olmalı\n", stage_argv[i][0]);
+            color(RENK_NORMAL);
+            return;
+        }
+    }
+
+    int pipes[MAX_STAGES][2];
+    for (int i = 0; i < n - 1; i++) {
+        if (pipe(pipes[i]) < 0) { printf("pipe oluşturulamadı\n"); return; }
+    }
+    long pids[MAX_STAGES + 1];
+    int alive = 0;
+    for (int i = internal0 ? 1 : 0; i < n; i++) {
+        int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
+        // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
+        char *args[MAX_ARGS];
+        int ac = stage_argc[i] < MAX_ARGS ? stage_argc[i] : MAX_ARGS;
+        for (int k = 0; k < ac; k++) args[k] = stage_argv[i][k];
+        pids[i] = spawn_io(paths[i], args, ac, in, out);
+        if (pids[i] < 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
+        else alive++;
+    }
+    // Çocuklara verilen uçların kendi kopyalarını kapat: yoksa okuyanlar hiç EOF görmez
+    for (int i = 0; i < n - 1; i++) {
+        close(pipes[i][0]);
+        if (!(internal0 && i == 0)) close(pipes[i][1]);
+    }
+    if (internal0) {
+        int out = n > 1 ? pipes[0][1] : -1;
+        set_stdout(out);
+        if (!run_internal(stage_argc[0], stage_argv[0])) {
+            set_stdout(-1);
+            color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
+        }
+        set_stdout(-1);
+        if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
+    }
+
+    // Hepsini bekle; Ctrl+C hepsini durdurur
+    bool interrupted = false;
+    int codes[MAX_STAGES + 1] = { 0 };
+    bool done[MAX_STAGES + 1] = { false };
+    while (alive > 0) {
+        if (!interrupted && ctrl_c_pressed()) {
+            interrupted = true;
+            for (int i = 0; i < n; i++) if (!done[i] && !(internal0 && i == 0) && pids[i] > 0) kill(pids[i]);
+        }
+        for (int i = internal0 ? 1 : 0; i < n; i++) {
+            if (done[i] || pids[i] < 0) continue;
+            long r = wait_pid(pids[i], false);
+            if (r == E_CALISIYOR) continue;
+            done[i] = true;
+            codes[i] = (int)r;
+            alive--;
+        }
+        if (alive) sleep_ms(5);
+    }
+    if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
+    int last = codes[n - 1];
+    if (last != 0 && last != 141 && !interrupted) {
+        color(RENK_SOLUK); printf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
+    }
+}
+
 int main(void) {
+    anka_ignore_epipe = true;   // borunun okuyanı kapansa da kabuk çalışmaya devam etmeli
     color(RENK_TURUNCU); printf("kabuk");
     color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
     printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);
@@ -444,9 +579,13 @@ int main(void) {
         add_history();
         char work[LINE_MAX + 1];
         memcpy(work, line, line_len + 1);
-        char *argv[MAX_ARGS];
+        char *argv[MAX_ARGS * 4];
         int argc = tokenize(work, argv);
         if (argc == 0) continue;
+        bool piped = false;
+        for (int i = 0; i < argc; i++) if (argv[i] == op_pipe || argv[i] == op_out || argv[i] == op_app) piped = true;
+        if (piped) { run_pipeline(argv, argc); continue; }
+        if (argc > MAX_ARGS) argc = MAX_ARGS;
         if (!execute(argc, argv)) break;
     }
     printf("Güle güle!\n");

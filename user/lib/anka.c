@@ -3,7 +3,12 @@
 #include "format.h"   // kernel ile ortak printf biçimlendiricisi (kernel/src/format.c)
 
 void exit(int code) { syscall1(SYS_EXIT, code); for (;;) {} }
-long write(const char *s, size_t len) { return syscall3(SYS_WRITE, (long)s, (long)len, 0); }
+bool anka_ignore_epipe;
+long write(const char *s, size_t len) {
+    long r = syscall3(SYS_WRITE, (long)s, (long)len, 0);
+    if (r == E_BORU && !anka_ignore_epipe) exit(141);    // okuyan yok: Unix'teki SIGPIPE gibi çık
+    return r;
+}
 uint32_t read_key(void) { return (uint32_t)syscall0(SYS_READ_KEY); }
 bool key_ready(void) { return syscall0(SYS_KEY_READY) != 0; }
 void sleep_ms(uint64_t ms) { syscall1(SYS_SLEEP, (long)ms); }
@@ -19,6 +24,20 @@ void get_time(struct anka_time *o) { syscall1(SYS_TIME, (long)o); }
 
 void *sbrk(long inc) { return (void *)syscall1(SYS_SBRK, inc); }
 long spawn(const char *p, char **argv, int argc) { return syscall3(SYS_SPAWN, (long)p, (long)argv, argc); }
+long spawn_io(const char *p, char **argv, int argc, int in, int out) {
+    return syscall5(SYS_SPAWN, (long)p, (long)argv, argc, in + 1, out + 1);
+}
+int net_lookup(const char *host, uint32_t *ip) { return (int)syscall3(SYS_LOOKUP, (long)host, (long)ip, 0); }
+int tcp_connect(uint32_t ip, uint16_t port, uint32_t t) { return (int)syscall3(SYS_CONNECT, ip, port, t); }
+long tcp_send(int h, const void *d, size_t n) { return syscall3(SYS_SEND, h, (long)d, (long)n); }
+long tcp_recv(int h, void *b, size_t m, uint32_t t) { return syscall4(SYS_RECV, h, (long)b, (long)m, t); }
+int close(int h) { return (int)syscall1(SYS_CLOSE, h); }
+void netinfo(struct anka_netinfo *o) { syscall1(SYS_NETINFO, (long)o); }
+int pipe(int ends[2]) { return (int)syscall1(SYS_PIPE, (long)ends); }
+long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (long)b, (long)m, nb); }
+long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
+int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
+bool ctrl_c_pressed(void) { return syscall0(SYS_CTRL_C) != 0; }
 long wait_pid(long pid, bool block) { return syscall3(SYS_WAIT, pid, block, 0); }
 int kill(long pid) { return (int)syscall1(SYS_KILL, pid); }
 int chdir(const char *p) { return (int)syscall1(SYS_CHDIR, (long)p); }

@@ -44,6 +44,7 @@ void sched_init(void) {
     boot_task.id = 0;
     copy_name(boot_task.name, "init");
     boot_task.state = TASK_RUNNING;
+    boot_task.stdin_h = boot_task.stdout_h = -1;
     boot_task.next = &boot_task;
     current = &boot_task;
     active = true;
@@ -73,6 +74,7 @@ static struct task *create(const char *name, task_fn fn, void *arg, bool killabl
 
     copy_name(t->name, name);
     t->state = st;
+    t->stdin_h = t->stdout_h = -1;
     t->killable = killable;
     t->created_tick = timer_ticks();
 
