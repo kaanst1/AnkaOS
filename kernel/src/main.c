@@ -9,6 +9,10 @@
 #include "font.h"
 #include "console.h"
 #include "kprintf.h"
+#include "irq.h"
+#include "timer.h"
+#include "keyboard.h"
+#include "shell.h"
 
 #define ANKAOS_VERSION "0.1"
 
@@ -143,10 +147,18 @@ void kmain(void) {
     __asm__ volatile ("int3"); // öz-test: yakalanıp buraya dönebilmeli
     klog_ok("IDT yüklendi, int3 öz-testi geçti");
 
-    klog_ok("Font: Spleen 8x16, Türkçe: çÇ ğĞ ıİ öÖ şŞ üÜ");
+    pic_init();
+    klog_ok("PIC yeniden eşlendi (IRQ 0-15 -> vektör 32-47)");
+
+    timer_init();
+    keyboard_init();
+    irq_enable();
+    timer_sleep_ms(10); // timer gerçekten tıklıyor mu?
+    klog_ok("PIT timer: %u Hz, %lu tick sayıldı", TIMER_HZ, timer_ticks());
+    klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
 
     trigger_test_exception();
 
-    kprintf("\nanka> ");
-    hcf();
+    kprintf("\n");
+    shell_run();
 }

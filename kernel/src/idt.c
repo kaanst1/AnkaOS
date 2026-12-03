@@ -7,6 +7,7 @@
 #include "io.h"
 #include "console.h"
 #include "kprintf.h"
+#include "irq.h"
 
 #define IDT_STUBS 48
 
@@ -63,8 +64,8 @@ void idt_init(void) {
 }
 
 void isr_handler(struct interrupt_frame *f) {
-    if (f->vector >= 32) {
-        // Donanım kesmeleri henüz bağlanmadı (PIC/APIC sonraki adım).
+    if (f->vector >= IRQ_BASE_VECTOR) {
+        irq_dispatch(f); // donanım kesmesi (timer, klavye...)
         return;
     }
 
@@ -74,6 +75,7 @@ void isr_handler(struct interrupt_frame *f) {
         return;
     }
 
+    console_set_cursor(false);
     console_set_color(0xEF476F);
     kprintf("\n*** EXCEPTION %lu: %s ***\n", f->vector, exception_names[f->vector]);
     console_set_color(0xE0DED4);

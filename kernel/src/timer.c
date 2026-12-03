@@ -1,0 +1,30 @@
+// PIT (Programmable Interval Timer, 8253/8254): saniyede TIMER_HZ kez IRQ0 üretir.
+#include "timer.h"
+#include "irq.h"
+#include "io.h"
+
+#define PIT_BASE_HZ 1193182
+#define PIT_CH0     0x40
+#define PIT_CMD     0x43
+
+static volatile uint64_t ticks;
+
+static void timer_irq(struct interrupt_frame *frame) {
+    (void)frame;
+    ticks++;
+}
+
+void timer_init(void) {
+    uint16_t divisor = PIT_BASE_HZ / TIMER_HZ;
+    outb(PIT_CMD, 0x36);                    // kanal 0, lo/hi byte, mod 3 (kare dalga)
+    outb(PIT_CH0, divisor & 0xFF);
+    outb(PIT_CH0, (divisor >> 8) & 0xFF);
+    irq_register(IRQ_TIMER, timer_irq);
+}
+
+uint64_t timer_ticks(void) { return ticks; }
+
+void timer_sleep_ms(uint64_t ms) {
+    uint64_t end = ticks + ms * TIMER_HZ / 1000;
+    while (ticks < end) cpu_idle();
+}

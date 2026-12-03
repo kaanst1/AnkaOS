@@ -17,6 +17,8 @@ make clean run TEST=pf   # kasıtlı page fault (gp, de de var) — exception ha
 make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 ```
 
+Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
+
 ## Yapı
 
 | Yol | Ne |
@@ -29,6 +31,10 @@ make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 | `kernel/src/serial.c` | COM1 seri port logu |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
+| `kernel/src/irq.c` | 8259 PIC (IRQ 0-15 -> vektör 32-47), IRQ yönlendirme |
+| `kernel/src/timer.c` | PIT timer, 1000 Hz, `timer_sleep_ms` |
+| `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
+| `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -38,7 +44,8 @@ make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 - [x] Limine ile boot, framebuffer, seri log
 - [x] GDT + TSS + IDT, exception handler'lar (seri porta register dökümü)
 - [x] Gerçek bitmap font (Türkçe destekli) + metin konsolu + `kprintf`
-- [ ] PS/2 klavye ve fare
+- [x] PIC + PIT timer + PS/2 klavye (Türkçe Q) + basit shell
+- [ ] PS/2 fare + imleç
 - [ ] Fiziksel/sanal bellek yönetimi, heap
 - [ ] Pencere yöneticisi (sürüklenebilir pencereler)
 - [ ] Zamanlayıcı + multitasking
