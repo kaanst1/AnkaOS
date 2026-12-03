@@ -3,20 +3,40 @@
 #include "io.h"
 
 #define COM1 0x3F8
+#define COM2 0x2F8
 
-void serial_init(void) {
-    outb(COM1 + 1, 0x00); // kesmeleri kapat
-    outb(COM1 + 3, 0x80); // DLAB aç (baud bölen ayarı)
-    outb(COM1 + 0, 0x03); // 38400 baud
-    outb(COM1 + 1, 0x00);
-    outb(COM1 + 3, 0x03); // 8 bit, parite yok, 1 stop bit
-    outb(COM1 + 2, 0xC7); // FIFO aç
-    outb(COM1 + 4, 0x0B);
+static void port_init(uint16_t port, uint16_t divisor) {
+    outb(port + 1, 0x00);                   // kesmeleri kapat
+    outb(port + 3, 0x80);                   // DLAB aç (baud bölen ayarı)
+    outb(port + 0, divisor & 0xFF);         // 115200 / divisor baud
+    outb(port + 1, divisor >> 8);
+    outb(port + 3, 0x03);                   // 8 bit, parite yok, 1 stop bit
+    outb(port + 2, 0xC7);                   // FIFO aç
+    outb(port + 4, 0x0B);
 }
 
-static void serial_putc(char c) {
-    while ((inb(COM1 + 5) & 0x20) == 0) { }
-    outb(COM1, (uint8_t)c);
+static void port_putc(uint16_t port, char c) {
+    while ((inb(port + 5) & 0x20) == 0) { }
+    outb(port, (uint8_t)c);
+}
+
+void serial_init(void) { port_init(COM1, 3); } // 38400 baud
+
+static void serial_putc(char c) { port_putc(COM1, c); }
+
+// ---- COM2: AI köprüsü kanalı (Mac'teki tools/anka_bridge.py) ----
+void serial2_init(void) { port_init(COM2, 1); } // 115200 baud
+
+// Port gerçekten var mı? Yoksa okumalar 0xFF döner.
+bool serial2_present(void) { return inb(COM2 + 5) != 0xFF; }
+
+void serial2_write(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) port_putc(COM2, s[i]);
+}
+
+int serial2_read(void) {
+    if ((inb(COM2 + 5) & 0x01) == 0) return -1; // veri yok
+    return inb(COM2);
 }
 
 void serial_write(const char *s) {

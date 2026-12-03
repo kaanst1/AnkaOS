@@ -1,7 +1,15 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
 
 void serial_init(void);
 void serial_write(const char *s);
 void serial_write_dec(uint64_t n);
 void serial_write_hex(uint64_t n);
+
+// COM2: AI köprüsü
+void serial2_init(void);
+bool serial2_present(void);
+void serial2_write(const char *s, size_t n);
+int serial2_read(void); // bayt yoksa -1

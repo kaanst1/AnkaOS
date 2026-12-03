@@ -13,6 +13,7 @@
 #include "timer.h"
 #include "keyboard.h"
 #include "shell.h"
+#include "ai.h"
 
 #define ANKAOS_VERSION "0.1"
 
@@ -156,6 +157,10 @@ void kmain(void) {
     timer_sleep_ms(10); // timer gerçekten tıklıyor mu?
     klog_ok("PIT timer: %u Hz, %lu tick sayıldı", TIMER_HZ, timer_ticks());
     klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
+
+    ai_init();
+    if (ai_available()) klog_ok("Mark AI köprüsü bağlı (COM2)");
+    else klog_warn("Mark AI köprüsü yok (make run-ai ile başlat)");
 
     trigger_test_exception();
 

@@ -19,6 +19,25 @@ make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
 
+## Mark ile konuşmak (AI)
+
+AnkaOS'un terminalinden [Mark (ANKA)](https://github.com/kaanst1) yapay zeka asistanıyla konuşulabilir:
+
+```
+anka> mark AnkaOS için bir slogan öner
+anka> mark              # sohbet modu (çık / Ctrl+C ile çıkılır, /yeni geçmişi sıfırlar)
+```
+
+Nasıl çalışıyor: AnkaOS'ta henüz ağ yığını yok. Soru, QEMU'nun ikinci seri portundan (COM2) Mac'teki
+`tools/anka_bridge.py` köprüsüne gider. Köprü soruyu Mark'ın `/chat/stream` API'sine iletir ve cevabı
+akış halinde geri yollar. API anahtarı yalnızca Mac'te kalır (`ANKA_API_KEY` veya `~/.anka/config.json`),
+AnkaOS imajına ya da bu repoya hiç girmez.
+
+```sh
+make run-ai                                  # köprü + QEMU birlikte (Mark: http://127.0.0.1:8000)
+make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
+```
+
 ## Yapı
 
 | Yol | Ne |
@@ -35,6 +54,7 @@ Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`
 | `kernel/src/timer.c` | PIT timer, 1000 Hz, `timer_sleep_ms` |
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
 | `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
+| `kernel/src/ai.c`, `tools/anka_bridge.py` | Mark AI istemcisi (COM2) ve Mac tarafı köprü |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -45,6 +65,7 @@ Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`
 - [x] GDT + TSS + IDT, exception handler'lar (seri porta register dökümü)
 - [x] Gerçek bitmap font (Türkçe destekli) + metin konsolu + `kprintf`
 - [x] PIC + PIT timer + PS/2 klavye (Türkçe Q) + basit shell
+- [x] Terminalden Mark (ANKA) yapay zekasıyla konuşma (seri port köprüsü)
 - [ ] PS/2 fare + imleç
 - [ ] Fiziksel/sanal bellek yönetimi, heap
 - [ ] Pencere yöneticisi (sürüklenebilir pencereler)

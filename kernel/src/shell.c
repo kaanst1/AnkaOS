@@ -10,6 +10,7 @@
 #include "timer.h"
 #include "irq.h"
 #include "io.h"
+#include "ai.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -19,6 +20,7 @@
 #define COLOR_TEXT   0xE0DED4
 #define COLOR_DIM    0x8D8B85
 #define COLOR_ERR    0xEF476F
+#define COLOR_MARK   0x4CC9F0
 
 // Satır, Unicode kod noktası dizisi olarak tutulur (backspace bir karakteri tam siler).
 static uint32_t line[LINE_MAX];
@@ -133,6 +135,55 @@ static void cmd_sleep(int argc, char **argv) {
     kprintf("%lu ms uyundu (ölçülen: %lu tick)\n", ms, timer_ticks() - start);
 }
 
+static void line_to_utf8(char *buf) {
+    size_t n = 0;
+    for (size_t i = 0; i < line_len; i++) n += utf8_encode(line[i], buf + n);
+    buf[n] = '\0';
+}
+
+static void mark_prompt(void) {
+    console_set_color(COLOR_DIM);
+    kprintf("sen> ");
+    console_set_color(COLOR_TEXT);
+}
+
+static bool read_line(void (*prompt_fn)(void));
+static void add_history(void);
+
+static void cmd_mark(int argc, char **argv) {
+    static char buf[LINE_MAX * 3 + 1];
+
+    if (argc >= 2 && streq(argv[1], "--yeni")) { ai_reset(); return; }
+
+    if (argc >= 2) {    // tek seferlik soru: mark <soru>
+        size_t n = 0;
+        for (int i = 1; i < argc; i++) {
+            for (const char *p = argv[i]; *p && n < sizeof buf - 2; p++) buf[n++] = *p;
+            if (i + 1 < argc) buf[n++] = ' ';
+        }
+        buf[n] = '\0';
+        ai_ask(buf);
+        return;
+    }
+
+    // Sohbet modu
+    if (!ai_available()) { ai_ask(""); return; } // bağlantı hatasını ai.c anlatır
+    console_set_color(COLOR_MARK);
+    kprintf("Mark ile sohbet");
+    console_set_color(COLOR_DIM);
+    kprintf(" (çıkmak için: çık veya Ctrl+C, yeni sohbet: /yeni)\n");
+    console_set_color(COLOR_TEXT);
+    for (;;) {
+        if (!read_line(mark_prompt)) return;
+        line_to_utf8(buf);
+        if (buf[0] == '\0') continue;
+        add_history();
+        if (streq(buf, "çık") || streq(buf, "cik") || streq(buf, "exit")) return;
+        if (streq(buf, "/yeni")) { ai_reset(); continue; }
+        ai_ask(buf);
+    }
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     kprintf("Yeniden başlatılıyor...\n");
@@ -162,6 +213,7 @@ static const struct command commands[] = {
     { "sleep",   "verilen milisaniye kadar bekler",    cmd_sleep },
     { "layout",  "klavye düzeni: layout [tr|us]",      cmd_layout },
     { "history", "komut geçmişi (yukarı/aşağı ok)",    cmd_history },
+    { "mark",    "Mark (ANKA) ile konuş: mark [soru]",  cmd_mark },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
     { "reboot",  "bilgisayarı yeniden başlatır",       cmd_reboot },
@@ -183,9 +235,7 @@ static void cmd_help(int argc, char **argv) {
 static void execute(void) {
     // Satırı UTF-8'e çevir ve boşluklardan böl
     static char buf[LINE_MAX * 3 + 1];
-    size_t n = 0;
-    for (size_t i = 0; i < line_len; i++) n += utf8_encode(line[i], buf + n);
-    buf[n] = '\0';
+    line_to_utf8(buf);
 
     char *argv[MAX_ARGS];
     int argc = 0;
@@ -240,52 +290,60 @@ static uint32_t wait_key(void) {
     return keyboard_getkey();
 }
 
+// Bir satır okur (düzenleme + geçmiş). Ctrl+C ile iptal edilirse false döner.
+static bool read_line(void (*prompt_fn)(void)) {
+    prompt_fn();
+    line_len = 0;
+    int hist_pos = history_count;
+
+    for (;;) {
+        uint32_t key = wait_key();
+
+        if (key == '\n') {
+            kprintf("\n");
+            return true;
+        } else if (key == '\b') {
+            if (line_len > 0) { line_len--; console_putc('\b'); }
+        } else if (key == 3) {              // Ctrl+C: satırı iptal et
+            kprintf("^C\n");
+            line_len = 0;
+            return false;
+        } else if (key == 12) {             // Ctrl+L: ekranı temizle, satırı koru
+            console_clear();
+            prompt_fn();
+            for (size_t i = 0; i < line_len; i++) console_putc(line[i]);
+        } else if (key == KEY_UP) {
+            if (hist_pos > 0) { hist_pos--; set_line(history[hist_pos], history_len[hist_pos]); }
+        } else if (key == KEY_DOWN) {
+            if (hist_pos < history_count - 1) {
+                hist_pos++;
+                set_line(history[hist_pos], history_len[hist_pos]);
+            } else if (hist_pos == history_count - 1) {
+                hist_pos = history_count;
+                set_line(NULL, 0);
+            }
+        } else if (key == '\t' || key == 27 || key >= 0xE000 || key < 32) {
+            // şimdilik yok say (tab tamamlama vb. ileride)
+        } else if (line_len < LINE_MAX - 1) {
+            line[line_len++] = key;
+            echo_codepoint(key);
+        }
+    }
+}
+
 void shell_run(void) {
     kprintf("Komutlar için ");
     console_set_color(COLOR_PROMPT);
     kprintf("help");
     console_set_color(COLOR_TEXT);
+    kprintf(", Mark ile konuşmak için ");
+    console_set_color(COLOR_MARK);
+    kprintf("mark");
+    console_set_color(COLOR_TEXT);
     kprintf(" yaz.\n\n");
 
     for (;;) {
-        prompt();
-        line_len = 0;
-        int hist_pos = history_count;
-
-        for (;;) {
-            uint32_t key = wait_key();
-
-            if (key == '\n') {
-                kprintf("\n");
-                break;
-            } else if (key == '\b') {
-                if (line_len > 0) { line_len--; console_putc('\b'); }
-            } else if (key == 3) {              // Ctrl+C: satırı iptal et
-                kprintf("^C\n");
-                line_len = 0;
-                break;
-            } else if (key == 12) {             // Ctrl+L: ekranı temizle, satırı koru
-                console_clear();
-                prompt();
-                for (size_t i = 0; i < line_len; i++) console_putc(line[i]);
-            } else if (key == KEY_UP) {
-                if (hist_pos > 0) { hist_pos--; set_line(history[hist_pos], history_len[hist_pos]); }
-            } else if (key == KEY_DOWN) {
-                if (hist_pos < history_count - 1) {
-                    hist_pos++;
-                    set_line(history[hist_pos], history_len[hist_pos]);
-                } else if (hist_pos == history_count - 1) {
-                    hist_pos = history_count;
-                    set_line(NULL, 0);
-                }
-            } else if (key == '\t' || key == 27 || key >= 0xE000 || key < 32) {
-                // şimdilik yok say (tab tamamlama vb. ileride)
-            } else if (line_len < LINE_MAX - 1) {
-                line[line_len++] = key;
-                echo_codepoint(key);
-            }
-        }
-
+        if (!read_line(prompt)) continue;
         add_history();
         execute();
     }

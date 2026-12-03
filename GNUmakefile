@@ -27,7 +27,7 @@ endif
 SRCS := $(shell find kernel/src -name '*.c' -o -name '*.S')
 OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
 
-.PHONY: all run run-headless clean distclean
+.PHONY: all run run-ai run-headless clean distclean
 
 all: $(ISO)
 
@@ -72,6 +72,19 @@ $(ISO): $(KERNEL) limine.conf vendor/limine/limine
 
 run: $(ISO)
 	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio
+
+# Mark (ANKA) AI köprüsüyle çalıştırır: COM2 bir unix socket'e bağlanır,
+# tools/anka_bridge.py bu socket'i Mark'ın API'sine (varsayılan http://127.0.0.1:8000) köprüler.
+# Farklı adres için: make run-ai ANKA_URL=http://...
+AI_SOCK := build/anka-ai.sock
+AI_QEMU_FLAGS := -chardev socket,id=ai,path=$(AI_SOCK),server=on,wait=off -device isa-serial,chardev=ai
+ANKA_URL ?= http://127.0.0.1:8000
+
+run-ai: $(ISO)
+	@rm -f $(AI_SOCK)
+	@python3 tools/anka_bridge.py --socket $(AI_SOCK) --url $(ANKA_URL) & BRIDGE=$$!; \
+	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio $(AI_QEMU_FLAGS); \
+	kill $$BRIDGE 2>/dev/null; rm -f $(AI_SOCK)
 
 # Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
 run-headless: $(ISO)
