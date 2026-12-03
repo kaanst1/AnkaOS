@@ -15,9 +15,38 @@
 #include "vfs.h"
 #include "rtc.h"
 #include "ui.h"
+#include "shell.h"
+#include "irq.h"
 
-#define EFAULT -14   // geçersiz işaretçi
-#define EINVAL -22
+#define EFAULT  -14   // geçersiz işaretçi
+#define EINVAL  -22
+#define ENOMEM  -12
+#define ECHILD  -10
+#define EAGAIN  -11
+#define ENOKCMD -100
+
+struct anka_dirent {
+    char name[64];
+    uint32_t type;          // 0 dosya, 1 dizin
+    uint32_t reserved;
+    uint64_t size;
+    uint64_t mtime;         // Unix zamanı
+};
+
+struct anka_stat {
+    uint32_t type;
+    uint32_t reserved;
+    uint64_t size;
+    uint64_t mtime;
+};
+
+struct anka_task {
+    uint64_t id;
+    char name[24];
+    uint32_t state;         // 0 hazır, 1 çalışıyor, 2 uyuyor, 3 bitti, 4 askıda
+    uint32_t is_user;
+    uint64_t cpu_ms;
+};
 
 struct anka_sysinfo {
     uint64_t mem_total, mem_used;
@@ -67,10 +96,23 @@ static int64_t sys_write(uint64_t buf, uint64_t len) {
 }
 
 static int64_t sys_read_key(void) {
-    while (!keyboard_has_key()) {
+    bool on = true;
+    uint64_t next_blink = timer_ticks() + TIMER_HZ / 2;
+    console_set_cursor(true);
+    for (;;) {
         check_killed();
+        if (keyboard_has_key()) {
+            if (ui_terminal_focused()) break;
+            keyboard_getkey();          // terminal küçültülmüş: tuş kimseye gitmez
+        }
+        if (timer_ticks() >= next_blink) {
+            on = !on;
+            console_set_cursor(on);
+            next_blink = timer_ticks() + TIMER_HZ / 2;
+        }
         task_sleep_ms(5);
     }
+    console_set_cursor(true);
     return keyboard_getkey();
 }
 
@@ -131,6 +173,198 @@ static int64_t sys_time(uint64_t uptr) {
     return 0;
 }
 
+// ---- bellek ----------------------------------------------------------------
+
+static int64_t sys_sbrk(int64_t inc) {
+    struct task *t = task_current();
+    uint64_t old = t->brk_end, new_end = (uint64_t)((int64_t)old + inc);
+    if (new_end < t->brk_start || new_end > USER_HEAP_LIMIT) return ENOMEM;
+    // Yeni gereken sayfaları eşle (küçülmede sayfalar program bitince geri alınır)
+    uint64_t page = (old + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    for (; page < new_end; page += PAGE_SIZE) {
+        uint64_t phys = pmm_alloc();
+        if (!phys) return ENOMEM;
+        uint8_t *p = phys_to_virt(phys);
+        for (uint64_t i = 0; i < PAGE_SIZE; i++) p[i] = 0;
+        if (!vmm_map_in(t->space, page, phys, PTE_USER | PTE_WRITABLE)) { pmm_free(phys); return ENOMEM; }
+    }
+    t->brk_end = new_end;
+    return (int64_t)old;
+}
+
+// ---- süreçler -----------------------------------------------------------------
+
+// Kullanıcının argv dizisini kernel tamponlarına kopyalar
+static int copy_user_argv(uint64_t uargv, uint64_t argc, char bufs[][128], char **out) {
+    if (argc == 0 || argc > USER_MAX_ARGS || !vmm_user_ok(uargv, argc * 8, false)) return EFAULT;
+    for (uint64_t i = 0; i < argc; i++) {
+        if (!copy_user_string(((uint64_t *)uargv)[i], bufs[i], 128)) return EFAULT;
+        out[i] = bufs[i];
+    }
+    return 0;
+}
+
+static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc) {
+    char path[VFS_PATH_MAX];
+    char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
+    if (!bufs) return ENOMEM;
+    char *argv[USER_MAX_ARGS];
+    int64_t r = copy_user_string(upath, path, sizeof path) ? copy_user_argv(uargv, argc, bufs, argv) : EFAULT;
+    struct proc_status *st = r == 0 ? kzalloc(sizeof *st) : NULL;
+    if (r == 0 && !st) r = ENOMEM;
+    if (r == 0) {
+        st->heap_allocated = true;
+        const char *err;
+        struct task *self = task_current();
+        if (!process_spawn(path, (int)argc, argv, self->cwd, st, &err)) {
+            kfree(st);
+            r = VFS_ENOENT;
+        } else {
+            uint64_t fl = irq_save();       // çocuk listesine ekle
+            st->next = self->children;
+            self->children = st;
+            r = (int64_t)st->pid;
+            irq_restore(fl);
+        }
+    }
+    kfree(bufs);
+    return r;
+}
+
+static int64_t sys_wait(uint64_t pid, uint64_t block) {
+    struct task *self = task_current();
+    struct proc_status **pp = &self->children;
+    while (*pp && (*pp)->pid != pid) pp = &(*pp)->next;
+    if (!*pp) return ECHILD;
+    struct proc_status *st = *pp;
+    if (!st->done && !block) return EAGAIN;
+    if (!st->done) {
+        // Ön plandaki çocuğu bekle: Ctrl+C onu durdurur
+        keyboard_take_ctrl_c();
+        bool interrupted = false;
+        while (!st->done) {
+            if (self->kill_requested) { task_kill(pid); process_exit(130); }
+            if (!interrupted && keyboard_take_ctrl_c()) { interrupted = true; task_kill(pid); }
+            task_sleep_ms(10);
+        }
+        if (interrupted) keyboard_flush();   // ^C tuşu kabuğun satırına düşmesin
+    }
+    uint64_t fl = irq_save();
+    *pp = st->next;
+    irq_restore(fl);
+    int code = st->code;
+    kfree(st);
+    return code;
+}
+
+static int64_t sys_ps(uint64_t uptr, uint64_t max) {
+    if (max > 64) max = 64;
+    if (!vmm_user_ok(uptr, max * sizeof(struct anka_task), true)) return EFAULT;
+    struct task_info ti[64];
+    int n = sched_list(ti, (int)max);
+    struct anka_task *out = (void *)uptr;
+    for (int i = 0; i < n; i++) {
+        out[i].id = ti[i].id;
+        for (int k = 0; k < 24; k++) out[i].name[k] = ti[i].name[k];
+        out[i].state = ti[i].state;
+        out[i].is_user = ti[i].is_user;
+        out[i].cpu_ms = ti[i].cpu_ticks * 1000 / TIMER_HZ;
+    }
+    return n;
+}
+
+// ---- dosya sistemi ---------------------------------------------------------------
+
+static int64_t sys_chdir(uint64_t upath) {
+    char path[VFS_PATH_MAX];
+    if (!copy_user_string(upath, path, sizeof path)) return EFAULT;
+    struct vnode *d;
+    int r = vfs_resolve(task_current()->cwd, path, &d);
+    if (r != VFS_OK) return r;
+    if (d->type != VFS_DIR) return VFS_ENOTDIR;
+    task_current()->cwd = d;
+    return 0;
+}
+
+static int64_t sys_getcwd(uint64_t ubuf, uint64_t size) {
+    if (size == 0 || !vmm_user_ok(ubuf, size, true)) return EFAULT;
+    char path[VFS_PATH_MAX];
+    struct vnode *cwd = task_current()->cwd;
+    vfs_path(cwd ? cwd : vfs_root(), path, sizeof path);
+    uint64_t i = 0;
+    for (; path[i] && i < size - 1; i++) ((char *)ubuf)[i] = path[i];
+    ((char *)ubuf)[i] = '\0';
+    return (int64_t)i;
+}
+
+static int64_t sys_readdir(uint64_t upath, uint64_t ubuf, uint64_t max) {
+    char path[VFS_PATH_MAX];
+    if (!copy_user_string(upath, path, sizeof path)) return EFAULT;
+    if (max > 4096 || !vmm_user_ok(ubuf, max * sizeof(struct anka_dirent), true)) return EFAULT;
+    struct vnode *d;
+    int r = vfs_resolve(task_current()->cwd, path, &d);
+    if (r != VFS_OK) return r;
+    if (d->type != VFS_DIR) return VFS_ENOTDIR;
+    struct anka_dirent *out = (void *)ubuf;
+    uint64_t n = 0;
+    for (struct vnode *c = d->first_child; c && n < max; c = c->next_sibling, n++) {
+        int k = 0;
+        for (; c->name[k] && k < 63; k++) out[n].name[k] = c->name[k];
+        out[n].name[k] = '\0';
+        out[n].type = c->type == VFS_DIR;
+        out[n].size = c->size;
+        out[n].mtime = rtc_to_unix(&c->mtime);
+    }
+    return (int64_t)n;
+}
+
+static int64_t sys_stat(uint64_t upath, uint64_t ust) {
+    char path[VFS_PATH_MAX];
+    if (!copy_user_string(upath, path, sizeof path)) return EFAULT;
+    if (!vmm_user_ok(ust, sizeof(struct anka_stat), true)) return EFAULT;
+    struct vnode *n;
+    int r = vfs_resolve(task_current()->cwd, path, &n);
+    if (r != VFS_OK) return r;
+    *(struct anka_stat *)ust = (struct anka_stat){ n->type == VFS_DIR, 0, n->size, rtc_to_unix(&n->mtime) };
+    return 0;
+}
+
+static int64_t sys_mkdir(uint64_t upath, uint64_t parents) {
+    char path[VFS_PATH_MAX];
+    if (!copy_user_string(upath, path, sizeof path)) return EFAULT;
+    return vfs_mkdir(task_current()->cwd, path, parents != 0, NULL);
+}
+
+static bool cwd_inside(void *cwd, void *target) { return vfs_is_within(cwd, target); }
+
+static int64_t sys_unlink(uint64_t upath, uint64_t recursive) {
+    char path[VFS_PATH_MAX];
+    if (!copy_user_string(upath, path, sizeof path)) return EFAULT;
+    struct vnode *n;
+    int r = vfs_resolve(task_current()->cwd, path, &n);
+    if (r != VFS_OK) return r;
+    // Herhangi bir programın çalışma dizini (ya da onu içeren dizin) silinemez
+    if (n->type == VFS_DIR && sched_any_cwd(cwd_inside, n)) return VFS_EBUSY;
+    return vfs_remove(task_current()->cwd, path, recursive != 0, task_current()->cwd);
+}
+
+// ---- çekirdek komutları ---------------------------------------------------------
+
+static int64_t sys_kcmd(uint64_t uargv, uint64_t argc) {
+    char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
+    if (!bufs) return ENOMEM;
+    char *argv[USER_MAX_ARGS];
+    int64_t r = copy_user_argv(uargv, argc, bufs, argv);
+    if (r == 0) r = shell_kernel_command((int)argc, argv) ? 0 : ENOKCMD;
+    kfree(bufs);
+    return r;
+}
+
+static int64_t sys_kcmd_list(uint64_t ubuf, uint64_t size) {
+    if (size == 0 || size > 65536 || !vmm_user_ok(ubuf, size, true)) return EFAULT;
+    return shell_kernel_command_list((char *)ubuf, (int)size);
+}
+
 void syscall_dispatch(struct interrupt_frame *f) {
     // Sistem çağrısı sırasında kesmeler açık olsun: uzun işlerde (dosya, uyku) sistem akmaya devam etsin
     __asm__ volatile ("sti");
@@ -148,6 +382,19 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_SET_COLOR:  console_set_color((uint32_t)f->rdi & 0xFFFFFF); r = 0; break;
     case SYS_TIME:       r = sys_time(f->rdi); break;
     case SYS_KEY_READY:  r = keyboard_has_key(); break;
+    case SYS_SBRK:       r = sys_sbrk((int64_t)f->rdi); break;
+    case SYS_SPAWN:      r = sys_spawn(f->rdi, f->rsi, f->rdx); break;
+    case SYS_WAIT:       r = sys_wait(f->rdi, f->rsi); break;
+    case SYS_KILL:       r = task_kill(f->rdi) ? 0 : -1; break;
+    case SYS_CHDIR:      r = sys_chdir(f->rdi); break;
+    case SYS_GETCWD:     r = sys_getcwd(f->rdi, f->rsi); break;
+    case SYS_READDIR:    r = sys_readdir(f->rdi, f->rsi, f->rdx); break;
+    case SYS_STAT:       r = sys_stat(f->rdi, f->rsi); break;
+    case SYS_MKDIR:      r = sys_mkdir(f->rdi, f->rsi); break;
+    case SYS_UNLINK:     r = sys_unlink(f->rdi, f->rsi); break;
+    case SYS_PS:         r = sys_ps(f->rdi, f->rsi); break;
+    case SYS_KCMD:       r = sys_kcmd(f->rdi, f->rsi); break;
+    case SYS_KCMD_LIST:  r = sys_kcmd_list(f->rdi, f->rsi); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

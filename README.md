@@ -34,6 +34,12 @@ Disk biçimi bilerek basit: dosya sisteminin anlık görüntüsü bir **tar arş
 yazılır, sektör 0'daki süper blok (CRC32'li) geçerli yuvayı gösterir. Yazma yarıda kesilirse ya da görüntü
 bozulursa önceki görüntüye dönülür. Görüntü Mac'te `tar -tvf` ile okunabilir.
 
+**Kabuk:** Açılışta kernel, kullanıcı modunda çalışan `/bin/kabuk`'u başlatır (kapanır ya da çökerse
+yeniden başlatır; hiç çalışamazsa kernel'in kendi shell'i devreye girer). Kabuk dosya komutlarını kendisi
+yapar, programları ön planda ya da sonuna `&` koyarak arka planda çalıştırır (`jobs`), yukarı/aşağı ok ile
+geçmiş, tırnaklı argümanlar (`echo "iki kelime" > dosya`). Kernel'e özgü komutlar (`mark`, `disk`,
+`demo`, `open`, `mem`, `kapat`...) `kcmd` sistem çağrısıyla kernel'de çalışır.
+
 **Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
 (ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi
 değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Örnekler: `merhaba`, `bilgi`, `sayac`,
@@ -98,7 +104,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/process.c` | ELF yükleyici, kullanıcı adres alanı, ring 3'e geçiş, program çıkışı |
 | `kernel/src/syscall.c` | Sistem çağrıları (`int 0x80`), kullanıcı işaretçisi doğrulama |
 | `kernel/src/format.c` | printf biçimlendirici (kernel ve kullanıcı kütüphanesi ortak) |
-| `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc) ve programlar |
+| `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
+| `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
@@ -119,7 +126,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] RAM dosya sistemi + initrd (dosya komutları, `echo >` yönlendirme)
 - [x] Diske kalıcı yazma: PCI + AHCI sürücüsü, iki yuvalı anlık görüntü, otomatik sync, `kapat`
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
-- [ ] Shell'i user space'e taşıma
+- [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
+- [ ] Ağ yığını (e1000e + TCP/IP), Mark'ı ağ üzerinden bağlama
 
 ## Lisanslar
 

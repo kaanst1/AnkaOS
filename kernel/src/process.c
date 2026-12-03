@@ -59,7 +59,7 @@ static uint8_t *user_page_ptr(uint64_t space, uint64_t virt, uint64_t flags) {
     return (uint8_t *)phys_to_virt(t[idx] & 0x000FFFFFFFFFF000ULL) + (virt & (PAGE_SIZE - 1));
 }
 
-static const char *load_elf(uint64_t space, const uint8_t *img, uint64_t size, uint64_t *entry) {
+static const char *load_elf(uint64_t space, const uint8_t *img, uint64_t size, uint64_t *entry, uint64_t *end) {
     const struct elf64_ehdr *eh = (const void *)img;
     if (size < sizeof *eh || img[0] != 0x7F || img[1] != 'E' || img[2] != 'L' || img[3] != 'F')
         return "ELF dosyası değil";
@@ -73,6 +73,7 @@ static const char *load_elf(uint64_t space, const uint8_t *img, uint64_t size, u
         if (ph->offset + ph->filesz > size || ph->filesz > ph->memsz) return "bozuk bölüm";
         if (ph->vaddr < 0x1000 || ph->vaddr + ph->memsz > 0x0000700000000000ULL) return "geçersiz yükleme adresi";
         uint64_t flags = (ph->flags & PF_W) ? PTE_WRITABLE : 0;
+        if (ph->vaddr + ph->memsz > *end) *end = ph->vaddr + ph->memsz;
         // Bölümü bayt bayt kopyala (sayfa sınırlarını user_page_ptr halleder); geri kalanı (.bss) sıfır
         for (uint64_t off = 0; off < ph->memsz; ) {
             uint64_t va = ph->vaddr + off;
@@ -109,7 +110,7 @@ static void process_start(void *arg) {
 }
 
 struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
-                           int *exit_code, volatile bool *done, const char **err) {
+                           struct proc_status *status, const char **err) {
     struct vnode *f;
     if (vfs_resolve(cwd, path, &f) != VFS_OK || f->type != VFS_FILE) { *err = "program bulunamadı"; return NULL; }
 
@@ -119,8 +120,8 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     uint64_t space = vmm_space_create();
     if (!space) { kfree(img); *err = "bellek yetersiz"; return NULL; }
 
-    uint64_t entry = 0;
-    *err = load_elf(space, img, (uint64_t)(n > 0 ? n : 0), &entry);
+    uint64_t entry = 0, image_end = 0;
+    *err = load_elf(space, img, (uint64_t)(n > 0 ? n : 0), &entry, &image_end);
     kfree(img);
 
     // Kullanıcı stack'i; en üst sayfaya argümanlar: önce metinler, altında argv[] dizisi
@@ -161,13 +162,16 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     const char *name = path;
     for (const char *p = path; *p; p++) if (*p == '/' && p[1]) name = p + 1;
 
-    *done = false;
-    *exit_code = 0;
+    status->done = false;
+    status->code = 0;
+    status->orphaned = false;
     struct task *t = task_create_suspended(name, process_start, si, true);
     if (!t) { kfree(si); vmm_space_destroy(space); *err = "görev oluşturulamadı"; return NULL; }
+    status->pid = t->id;
     t->cwd = cwd;
-    t->exit_code_out = exit_code;
-    t->done_out = done;
+    t->status = status;
+    // Kullanıcı heap'i programın son bölümünden sonraki sayfa sınırında başlar (sbrk)
+    t->brk_start = t->brk_end = (image_end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     task_resume(t);
     return t;
 }
@@ -181,7 +185,23 @@ void process_exit(int code) {
     t->is_user = false;
     vmm_space_activate(vmm_kernel_space());
     if (space) vmm_space_destroy(space);
-    if (t->exit_code_out) *t->exit_code_out = code;
-    if (t->done_out) *t->done_out = true;
+
+    // Beklenmemiş çocuklar: bitmişlerin kaydını sil, sürenleri sahipsiz bırak
+    for (struct proc_status *c = t->children; c; ) {
+        struct proc_status *nx = c->next;
+        if (c->done) kfree(c);
+        else c->orphaned = true;
+        c = nx;
+    }
+    t->children = NULL;
+
+    // Kendi durumunu bildir (ebeveyn yoksa kaydı kendimiz siliyoruz)
+    struct proc_status *st = t->status;
+    t->status = NULL;
+    if (st) {
+        st->code = code;
+        if (st->orphaned) kfree(st);
+        else st->done = true;
+    }
     task_exit();
 }

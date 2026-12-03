@@ -59,3 +59,6 @@ uint64_t vfs_generation(void);
 void vfs_clear(void);
 // Tüm ağacı ustar arşivi olarak dışa aktarır (/tmp ve /bin hariç: geçici ve sistem dosyaları). *out heap'ten; kfree ile bırak.
 int vfs_export_tar(uint8_t **out, uint64_t *size);
+
+// node, dir'in kendisi ya da altında mı?
+bool vfs_is_within(struct vnode *node, struct vnode *dir);

@@ -22,6 +22,7 @@
 #include "pci.h"
 #include "ahci.h"
 #include "store.h"
+#include "process.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -141,6 +142,38 @@ static void storage_init(void) {
     }
 }
 
+// ---- Kullanıcı kabuğu: /bin/kabuk (ring 3) ---------------------------------------
+// Kabuk kapanırsa ya da çökerse yeniden başlatılır. Hiç başlatılamazsa ya da art arda hızla
+// çökerse yedek olarak kernel'in kendi shell'i çalışır.
+static void run_user_shell(void) {
+    int quick_failures = 0;
+    for (bool first = true; ; first = false) {
+        struct proc_status st = { 0 };
+        const char *err = NULL;
+        char *argv[] = { "kabuk" };
+        uint64_t started = timer_ticks();
+        if (!process_spawn("/bin/kabuk", 1, argv, vfs_root(), &st, &err)) {
+            klog_warn("/bin/kabuk başlatılamadı (%s): çekirdek shell'i kullanılıyor", err);
+            kprintf("\n");
+            shell_run();
+        }
+        if (first) klog_ok("Kullanıcı kabuğu başlatıldı (/bin/kabuk, ring 3)\n");
+        while (!st.done) task_sleep_ms(20);
+
+        bool quick = timer_ticks() - started < 2 * TIMER_HZ;
+        quick_failures = (st.code != 0 && quick) ? quick_failures + 1 : 0;
+        if (quick_failures >= 3) {
+            klog_err("kabuk art arda çöktü: çekirdek shell'ine geçiliyor");
+            kprintf("\n");
+            shell_run();
+        }
+        console_set_color(0x8D8B85);
+        kprintf(st.code == 0 ? "\nkabuk kapandı, yeniden başlatılıyor...\n\n"
+                             : "\nkabuk sonlandı (çıkış kodu %d), yeniden başlatılıyor...\n\n", st.code);
+        console_set_color(UI_COLOR_TEXT);
+    }
+}
+
 // ---- Giriş noktası -----------------------------------------------------------
 
 void kmain(void) {
@@ -233,6 +266,5 @@ void kmain(void) {
 
     trigger_test_exception();
 
-    kprintf("\n");
-    shell_run();
+    run_user_shell();
 }

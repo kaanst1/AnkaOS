@@ -17,11 +17,147 @@ void sysinfo(struct anka_sysinfo *o) { syscall1(SYS_SYSINFO, (long)o); }
 void set_color(uint32_t rgb) { syscall1(SYS_SET_COLOR, (long)rgb); }
 void get_time(struct anka_time *o) { syscall1(SYS_TIME, (long)o); }
 
+void *sbrk(long inc) { return (void *)syscall1(SYS_SBRK, inc); }
+long spawn(const char *p, char **argv, int argc) { return syscall3(SYS_SPAWN, (long)p, (long)argv, argc); }
+long wait_pid(long pid, bool block) { return syscall3(SYS_WAIT, pid, block, 0); }
+int kill(long pid) { return (int)syscall1(SYS_KILL, pid); }
+int chdir(const char *p) { return (int)syscall1(SYS_CHDIR, (long)p); }
+int getcwd(char *b, size_t n) { return (int)syscall3(SYS_GETCWD, (long)b, (long)n, 0); }
+long readdir(const char *p, struct anka_dirent *o, size_t m) { return syscall3(SYS_READDIR, (long)p, (long)o, (long)m); }
+int stat(const char *p, struct anka_stat *o) { return (int)syscall3(SYS_STAT, (long)p, (long)o, 0); }
+int mkdir(const char *p, bool parents) { return (int)syscall3(SYS_MKDIR, (long)p, parents, 0); }
+int unlink(const char *p, bool rec) { return (int)syscall3(SYS_UNLINK, (long)p, rec, 0); }
+long ps(struct anka_task *o, size_t m) { return syscall3(SYS_PS, (long)o, (long)m, 0); }
+long kcmd(char **argv, int argc) { return syscall3(SYS_KCMD, (long)argv, argc, 0); }
+long kcmd_list(char *b, size_t n) { return syscall3(SYS_KCMD_LIST, (long)b, (long)n, 0); }
+
+const char *strerror(long e) {
+    switch (e) {
+    case E_YOK:         return "böyle bir dosya ya da dizin yok";
+    case E_VAR:         return "zaten var";
+    case E_DIZIN_DEGIL: return "dizin değil";
+    case E_DIZIN:       return "bu bir dizin";
+    case E_BOS_DEGIL:   return "dizin boş değil (rm -r kullan)";
+    case E_GECERSIZ:    return "geçersiz ad";
+    case E_BELLEK:      return "bellek yetersiz";
+    case E_MESGUL:      return "kullanımda (bir programın çalışma dizini)";
+    case E_ADRES:       return "geçersiz adres";
+    default:            return "hata";
+    }
+}
+
+void unix_to_time(uint64_t secs, struct anka_time *t) {
+    int64_t z = (int64_t)(secs / 86400) + 719468;
+    uint64_t rem = secs % 86400;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned mp = (5 * doy + 2) / 153;
+    unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    t->year = (uint16_t)(yoe + era * 400 + (m <= 2));
+    t->month = (uint8_t)m;
+    t->day = (uint8_t)(doy - (153 * mp + 2) / 5 + 1);
+    t->hour = (uint8_t)(rem / 3600);
+    t->minute = (uint8_t)(rem / 60 % 60);
+    t->second = (uint8_t)(rem % 60);
+}
+
 size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 int strcmp(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
     return (unsigned char)*a - (unsigned char)*b;
 }
+int strncmp(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i] || !a[i]) return (unsigned char)a[i] - (unsigned char)b[i];
+    }
+    return 0;
+}
+char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++)) {} return r; }
+char *strchr(const char *s, int c) {
+    for (; *s; s++) if (*s == (char)c) return (char *)s;
+    return c == 0 ? (char *)s : NULL;
+}
+size_t utf8_len(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++;
+    return n;
+}
+int utf8_encode(uint32_t cp, char *o) {
+    if (cp < 0x80) { o[0] = (char)cp; return 1; }
+    if (cp < 0x800) { o[0] = (char)(0xC0 | (cp >> 6)); o[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    o[0] = (char)(0xE0 | (cp >> 12)); o[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); o[2] = (char)(0x80 | (cp & 0x3F));
+    return 3;
+}
+
+// ---- malloc: first-fit, boş bloklar birleşir, yer yoksa sbrk ile büyür ----
+
+struct mblock { size_t size; struct mblock *next; int free; int magic; };
+#define MMAGIC 0x414E4B41
+static struct mblock *mhead, *mtail;
+
+void *malloc(size_t n) {
+    if (n == 0) n = 1;
+    n = (n + 15) & ~(size_t)15;
+    for (struct mblock *b = mhead; b; b = b->next) {
+        if (!b->free || b->size < n) continue;
+        if (b->size >= n + sizeof(struct mblock) + 32) {     // böl
+            struct mblock *r = (struct mblock *)((char *)(b + 1) + n);
+            r->size = b->size - n - sizeof(struct mblock);
+            r->next = b->next;
+            r->free = 1;
+            r->magic = MMAGIC;
+            b->next = r;
+            if (mtail == b) mtail = r;
+            b->size = n;
+        }
+        b->free = 0;
+        return b + 1;
+    }
+    size_t grow = n + sizeof(struct mblock);
+    if (grow < 16384) grow = 16384;
+    struct mblock *b = sbrk((long)grow);
+    if ((long)b < 0) return NULL;
+    b->size = grow - sizeof(struct mblock);
+    b->next = NULL;
+    b->free = 1;
+    b->magic = MMAGIC;
+    if (mtail) mtail->next = b; else mhead = b;
+    mtail = b;
+    return malloc(n);   // yeni blokta tekrar dene (bölünür)
+}
+
+void free(void *p) {
+    if (!p) return;
+    struct mblock *b = (struct mblock *)p - 1;
+    if (b->magic != MMAGIC || b->free) return;
+    b->free = 1;
+    // Fiziksel olarak bitişik boş komşularla birleş
+    for (struct mblock *c = mhead; c; c = c->next) {
+        while (c->free && c->next && c->next->free && (char *)(c + 1) + c->size == (char *)c->next) {
+            if (mtail == c->next) mtail = c;
+            c->size += sizeof(struct mblock) + c->next->size;
+            c->next = c->next->next;
+        }
+    }
+}
+
+void *calloc(size_t n, size_t size) {
+    void *p = malloc(n * size);
+    if (p) memset(p, 0, n * size);
+    return p;
+}
+
+void *realloc(void *p, size_t n) {
+    if (!p) return malloc(n);
+    struct mblock *b = (struct mblock *)p - 1;
+    if (b->size >= n) return p;
+    void *q = malloc(n);
+    if (q) { memcpy(q, p, b->size); free(p); }
+    return q;
+}
+
 void *memcpy(void *d, const void *s, size_t n) {
     for (size_t i = 0; i < n; i++) ((char *)d)[i] = ((const char *)s)[i];
     return d;

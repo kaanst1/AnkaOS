@@ -18,6 +18,39 @@
 #define SYS_SET_COLOR   9
 #define SYS_TIME        10
 #define SYS_KEY_READY   11
+#define SYS_SBRK        12
+#define SYS_SPAWN       13
+#define SYS_WAIT        14
+#define SYS_KILL        15
+#define SYS_CHDIR       16
+#define SYS_GETCWD      17
+#define SYS_READDIR     18
+#define SYS_STAT        19
+#define SYS_MKDIR       20
+#define SYS_UNLINK      21
+#define SYS_PS          22
+#define SYS_KCMD        23
+#define SYS_KCMD_LIST   24
+
+// Hata kodları (negatif dönüş değerleri)
+#define E_YOK        -1     // dosya/dizin yok
+#define E_VAR        -2
+#define E_DIZIN_DEGIL -3
+#define E_DIZIN      -4
+#define E_BOS_DEGIL  -5
+#define E_GECERSIZ   -6
+#define E_BELLEK     -7
+#define E_MESGUL     -8
+#define E_COCUK_YOK  -10
+#define E_CALISIYOR  -11
+#define E_ADRES      -14
+#define E_KOMUT_YOK  -100
+
+// Özel tuşlar (read_key)
+#define TUS_YUKARI 0xE000
+#define TUS_ASAGI  0xE001
+#define TUS_SOL    0xE002
+#define TUS_SAG    0xE003
 
 static inline long syscall4(long n, long a, long b, long c, long d) {
     long r;
@@ -41,6 +74,29 @@ struct anka_time {
     uint8_t month, day, hour, minute, second, reserved;
 };
 
+struct anka_dirent {
+    char name[64];
+    uint32_t type;          // 0 dosya, 1 dizin
+    uint32_t reserved;
+    uint64_t size;
+    uint64_t mtime;         // Unix zamanı
+};
+
+struct anka_stat {
+    uint32_t type;
+    uint32_t reserved;
+    uint64_t size;
+    uint64_t mtime;
+};
+
+struct anka_task {
+    uint64_t id;
+    char name[24];
+    uint32_t state;         // 0 hazır, 1 çalışıyor, 2 uyuyor, 3 bitti, 4 askıda
+    uint32_t is_user;
+    uint64_t cpu_ms;
+};
+
 // Sistem çağrıları
 __attribute__((noreturn)) void exit(int code);
 long write(const char *s, size_t len);
@@ -54,10 +110,34 @@ long file_write(const char *path, const void *data, size_t len, bool append);
 void sysinfo(struct anka_sysinfo *out);
 void set_color(uint32_t rgb);
 void get_time(struct anka_time *out);
+void *sbrk(long inc);
+long spawn(const char *path, char **argv, int argc);      // pid ya da < 0
+long wait_pid(long pid, bool block);                     // çıkış kodu; E_CALISIYOR / E_COCUK_YOK
+int kill(long pid);
+int chdir(const char *path);
+int getcwd(char *buf, size_t size);
+long readdir(const char *path, struct anka_dirent *out, size_t max);
+int stat(const char *path, struct anka_stat *out);
+int mkdir(const char *path, bool parents);
+int unlink(const char *path, bool recursive);
+long ps(struct anka_task *out, size_t max);
+long kcmd(char **argv, int argc);                         // çekirdek komutu çalıştır
+long kcmd_list(char *buf, size_t size);
+const char *strerror(long err);
+void unix_to_time(uint64_t secs, struct anka_time *t);
 
 // libc
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, size_t n);
+char *strcpy(char *d, const char *s);
+char *strchr(const char *s, int c);
+size_t utf8_len(const char *s);           // karakter (bayt değil) sayısı
+int utf8_encode(uint32_t cp, char *out);  // 1-3 bayt yazar
+void *malloc(size_t n);
+void *calloc(size_t n, size_t size);
+void *realloc(void *p, size_t n);
+void free(void *p);
 void *memcpy(void *d, const void *s, size_t n);
 void *memset(void *d, int c, size_t n);
 int atoi(const char *s);

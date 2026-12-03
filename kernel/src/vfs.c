@@ -465,3 +465,10 @@ int vfs_export_tar(uint8_t **out, uint64_t *size) {
     rmutex_unlock(&fs_mutex);
     return VFS_OK;
 }
+
+bool vfs_is_within(struct vnode *node, struct vnode *dir) {
+    rmutex_lock(&fs_mutex);
+    bool r = node && dir && is_ancestor_or_self(dir, node);
+    rmutex_unlock(&fs_mutex);
+    return r;
+}

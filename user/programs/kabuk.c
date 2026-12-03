@@ -1,0 +1,454 @@
+// kabuk: AnkaOS'un kullanıcı modunda (ring 3) çalışan komut satırı.
+//
+// Kernel'e sadece sistem çağrılarıyla erişir. Dosya komutları burada yazılı; programları
+// ön planda ya da arka planda (&) başlatır. Kernel'e özgü komutları (mark, disk, demo, open...)
+// kcmd sistem çağrısıyla kernel'e iletir.
+#include "anka.h"
+
+#define LINE_MAX  600       // bayt (UTF-8)
+#define HIST_MAX  32
+#define MAX_ARGS  16
+#define MAX_JOBS  8
+
+#define RENK_YOL  0x7FD1AE
+
+static char line[LINE_MAX + 1];
+static size_t line_len;
+static char *history[HIST_MAX];
+static int hist_count;
+
+struct job { long pid; int num; char name[32]; bool used; };
+static struct job jobs[MAX_JOBS];
+static int job_serial;
+
+static void color(uint32_t c) { set_color(c); }
+
+static void error(const char *cmd, const char *what, long err) {
+    color(RENK_KIRMIZI);
+    printf("%s: %s: %s\n", cmd, what, strerror(err));
+    color(RENK_NORMAL);
+}
+
+// ---- satır okuma ---------------------------------------------------------------
+
+static void prompt(void) {
+    char cwd[256];
+    getcwd(cwd, sizeof cwd);
+    color(RENK_TURUNCU); printf("anka");
+    color(RENK_SOLUK);   printf(":");
+    color(RENK_YOL);     printf("%s", cwd);
+    color(RENK_SOLUK);   printf("> ");
+    color(RENK_NORMAL);
+}
+
+static void erase_line(void) {
+    for (size_t n = utf8_len(line); n > 0; n--) write("\b", 1);
+}
+
+static void set_line(const char *s) {
+    erase_line();
+    line_len = strlen(s);
+    if (line_len > LINE_MAX) line_len = LINE_MAX;
+    memcpy(line, s, line_len);
+    line[line_len] = '\0';
+    write(line, line_len);
+}
+
+// false: Ctrl+C ile iptal
+static bool read_line(void) {
+    line_len = 0;
+    line[0] = '\0';
+    int hpos = hist_count;
+    for (;;) {
+        uint32_t k = read_key();
+        if (k == '\n') { write("\n", 1); return true; }
+        if (k == 3) { printf("^C\n"); line_len = 0; line[0] = '\0'; return false; }
+        if (k == '\b') {
+            if (line_len == 0) continue;
+            do line_len--; while (line_len > 0 && ((unsigned char)line[line_len] & 0xC0) == 0x80);
+            line[line_len] = '\0';
+            write("\b", 1);
+        } else if (k == 12) {                       // Ctrl+L
+            char *a[] = { "clear" };
+            kcmd(a, 1);
+            prompt();
+            write(line, line_len);
+        } else if (k == TUS_YUKARI) {
+            if (hpos > 0) set_line(history[--hpos]);
+        } else if (k == TUS_ASAGI) {
+            if (hpos < hist_count - 1) set_line(history[++hpos]);
+            else if (hpos == hist_count - 1) { hpos = hist_count; set_line(""); }
+        } else if (k >= 32 && k < 0xE000 && k != 127) {
+            char enc[4];
+            int n = utf8_encode(k, enc);
+            if (line_len + (size_t)n > LINE_MAX) continue;
+            memcpy(line + line_len, enc, (size_t)n);
+            line_len += (size_t)n;
+            line[line_len] = '\0';
+            write(enc, (size_t)n);
+        }
+    }
+}
+
+static void add_history(void) {
+    if (line_len == 0) return;
+    if (hist_count > 0 && !strcmp(history[hist_count - 1], line)) return;
+    if (hist_count == HIST_MAX) {
+        free(history[0]);
+        for (int i = 1; i < HIST_MAX; i++) history[i - 1] = history[i];
+        hist_count--;
+    }
+    char *copy = malloc(line_len + 1);
+    if (!copy) return;
+    memcpy(copy, line, line_len + 1);
+    history[hist_count++] = copy;
+}
+
+// Boşluklardan böler; çift tırnak içindeki boşluklar korunur
+static int tokenize(char *s, char **argv) {
+    int argc = 0;
+    while (*s && argc < MAX_ARGS) {
+        while (*s == ' ') s++;
+        if (!*s) break;
+        if (*s == '"') {
+            argv[argc++] = ++s;
+            while (*s && *s != '"') s++;
+        } else {
+            argv[argc++] = s;
+            while (*s && *s != ' ') s++;
+        }
+        if (*s) *s++ = '\0';
+    }
+    return argc;
+}
+
+// ---- dosya komutları -------------------------------------------------------------
+
+static void print_padded(const char *s, const char *suffix, size_t width) {
+    printf("%s%s", s, suffix);
+    for (size_t n = utf8_len(s) + utf8_len(suffix); n < width; n++) write(" ", 1);
+}
+
+static void print_mtime(uint64_t mtime) {
+    struct anka_time t;
+    unix_to_time(mtime, &t);
+    color(RENK_SOLUK);
+    printf("%02u.%02u %02u:%02u", t.day, t.month, t.hour, t.minute);
+    color(RENK_NORMAL);
+}
+
+static void cmd_ls(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : ".";
+    struct anka_stat st;
+    long r = stat(path, &st);
+    if (r < 0) { error("ls", path, r); return; }
+    if (!st.type) {
+        printf("  "); print_padded(path, "", 28); printf(" %8lu B  ", st.size); print_mtime(st.mtime); printf("\n");
+        return;
+    }
+    struct anka_dirent *e = malloc(256 * sizeof *e);
+    if (!e) return;
+    long n = readdir(path, e, 256);
+    for (long i = 0; i < n; i++) {
+        printf("  ");
+        if (e[i].type) {
+            color(RENK_MAVI); print_padded(e[i].name, "/", 28); color(RENK_NORMAL);
+            printf(" %8s    ", "dizin");
+        } else {
+            print_padded(e[i].name, "", 28);
+            printf(" %8lu B  ", e[i].size);
+        }
+        print_mtime(e[i].mtime);
+        printf("\n");
+    }
+    if (n == 0) { color(RENK_SOLUK); printf("  (boş)\n"); color(RENK_NORMAL); }
+    free(e);
+}
+
+static void cmd_cat(int argc, char **argv) {
+    if (argc < 2) { printf("Kullanım: cat dosya\n"); return; }
+    for (int i = 1; i < argc; i++) {
+        struct anka_stat st;
+        long r = stat(argv[i], &st);
+        if (r == 0 && st.type) r = E_DIZIN;
+        if (r < 0) { error("cat", argv[i], r); continue; }
+        char *buf = malloc(st.size + 1);
+        if (!buf) { error("cat", argv[i], E_BELLEK); continue; }
+        long n = file_read(argv[i], buf, st.size);
+        if (n > 0) {
+            write(buf, (size_t)n);
+            if (buf[n - 1] != '\n') write("\n", 1);
+        }
+        free(buf);
+    }
+}
+
+static void cmd_echo(int argc, char **argv) {
+    int redir = -1;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], ">") || !strcmp(argv[i], ">>")) { redir = i; break; }
+    int end = redir < 0 ? argc : redir;
+    char out[LINE_MAX + 2];
+    size_t n = 0;
+    for (int i = 1; i < end; i++) {
+        size_t l = strlen(argv[i]);
+        memcpy(out + n, argv[i], l);
+        n += l;
+        if (i + 1 < end) out[n++] = ' ';
+    }
+    out[n++] = '\n';
+    if (redir < 0) { write(out, n); return; }
+    if (redir + 1 >= argc) { printf("Kullanım: echo metin > dosya\n"); return; }
+    long r = file_write(argv[redir + 1], out, n, argv[redir][1] == '>');
+    if (r < 0) error("echo", argv[redir + 1], r);
+}
+
+static void cmd_cp(int argc, char **argv) {
+    if (argc != 3) { printf("Kullanım: cp kaynak hedef\n"); return; }
+    struct anka_stat st, dst;
+    long r = stat(argv[1], &st);
+    if (r == 0 && st.type) r = E_DIZIN;
+    if (r < 0) { error("cp", argv[1], r); return; }
+    char target[300];
+    if (stat(argv[2], &dst) == 0 && dst.type) {     // hedef dizin: içine aynı adla
+        const char *base = argv[1];
+        for (const char *p = argv[1]; *p; p++) if (*p == '/' && p[1]) base = p + 1;
+        snprintf(target, sizeof target, "%s/%s", argv[2], base);
+    } else {
+        snprintf(target, sizeof target, "%s", argv[2]);
+    }
+    char *buf = malloc(st.size + 1);
+    if (!buf) { error("cp", argv[1], E_BELLEK); return; }
+    long n = file_read(argv[1], buf, st.size);
+    r = file_write(target, buf, n > 0 ? (size_t)n : 0, false);
+    if (r < 0) error("cp", target, r);
+    free(buf);
+}
+
+static void tree_walk(const char *path, char *prefix, size_t plen, int *dirs, int *files) {
+    struct anka_dirent *e = malloc(128 * sizeof *e);
+    if (!e) return;
+    long n = readdir(path, e, 128);
+    for (long i = 0; i < n; i++) {
+        bool last = i == n - 1;
+        color(RENK_SOLUK);
+        printf("%s%s", prefix, last ? "`-- " : "|-- ");
+        if (e[i].type) {
+            color(RENK_MAVI); printf("%s/\n", e[i].name); color(RENK_NORMAL);
+            (*dirs)++;
+            if (plen + 4 < 120) {
+                memcpy(prefix + plen, last ? "    " : "|   ", 5);
+                char sub[300];
+                snprintf(sub, sizeof sub, "%s/%s", path, e[i].name);
+                tree_walk(sub, prefix, plen + 4, dirs, files);
+                prefix[plen] = '\0';
+            }
+        } else {
+            color(RENK_NORMAL); printf("%s", e[i].name);
+            color(RENK_SOLUK); printf("  (%lu B)\n", e[i].size);
+            color(RENK_NORMAL);
+            (*files)++;
+        }
+    }
+    free(e);
+}
+
+static void cmd_tree(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : ".";
+    struct anka_stat st;
+    long r = stat(path, &st);
+    if (r == 0 && !st.type) r = E_DIZIN_DEGIL;
+    if (r < 0) { error("tree", path, r); return; }
+    char full[256];
+    if (!strcmp(path, ".")) getcwd(full, sizeof full); else snprintf(full, sizeof full, "%s", path);
+    color(RENK_MAVI); printf("%s\n", full); color(RENK_NORMAL);
+    char prefix[128] = "";
+    int dirs = 0, files = 0;
+    tree_walk(path, prefix, 0, &dirs, &files);
+    printf("%d dizin, %d dosya\n", dirs, files);
+}
+
+// ---- süreçler -------------------------------------------------------------------
+
+static void cmd_ps(void) {
+    static const char *states[] = { "hazır", "çalışıyor", "uyuyor", "bitti", "askıda" };
+    struct anka_task t[48];
+    long n = ps(t, 48);
+    color(RENK_SOLUK);
+    printf("  %-4s %-12s %-6s %-10s %10s\n", "ID", "AD", "MOD", "DURUM", "CPU (ms)");
+    color(RENK_NORMAL);
+    for (long i = 0; i < n; i++) {
+        printf("  %-4lu %-12s %-6s ", t[i].id, t[i].name, t[i].is_user ? "ring3" : "kernel");
+        print_padded(t[i].state < 5 ? states[t[i].state] : "?", "", 10);
+        printf(" %10lu\n", t[i].cpu_ms);
+    }
+    printf("  %ld görev\n", n);
+}
+
+static void check_jobs(void) {
+    for (int i = 0; i < MAX_JOBS; i++) {
+        if (!jobs[i].used) continue;
+        long code = wait_pid(jobs[i].pid, false);
+        if (code == E_CALISIYOR) continue;
+        color(RENK_SOLUK);
+        printf("[iş %d] bitti: %s (#%ld, çıkış kodu %ld)\n", jobs[i].num, jobs[i].name, jobs[i].pid, code);
+        color(RENK_NORMAL);
+        jobs[i].used = false;
+    }
+}
+
+static void cmd_jobs(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_JOBS; i++) {
+        if (!jobs[i].used) continue;
+        printf("  [iş %d] #%ld  %s\n", jobs[i].num, jobs[i].pid, jobs[i].name);
+        n++;
+    }
+    if (!n) printf("  arka planda iş yok\n");
+}
+
+// /bin/<ad> ya da yol: programı başlat
+static bool run_program(int argc, char **argv, bool background) {
+    char path[300];
+    snprintf(path, sizeof path, strchr(argv[0], '/') ? "%s" : "/bin/%s", argv[0]);
+    struct anka_stat st;
+    if (stat(path, &st) < 0 || st.type) return false;
+
+    long pid = spawn(path, argv, argc);
+    if (pid < 0) { error(argv[0], "başlatılamadı", pid); return true; }
+    if (background) {
+        int slot = -1;
+        for (int i = 0; i < MAX_JOBS; i++) if (!jobs[i].used) { slot = i; break; }
+        if (slot < 0) { printf("Çok fazla arka plan işi; bu iş beklenmeden çalışacak\n"); return true; }
+        jobs[slot] = (struct job){ pid, ++job_serial, "", true };
+        snprintf(jobs[slot].name, sizeof jobs[slot].name, "%s", argv[0]);
+        color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", job_serial, pid); color(RENK_NORMAL);
+        return true;
+    }
+    long code = wait_pid(pid, true);
+    if (code == 130) printf("^C\n");
+    if (code != 0) {
+        color(RENK_SOLUK); printf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
+    }
+    return true;
+}
+
+// ---- yardım --------------------------------------------------------------------
+
+static const char *builtins[][2] = {
+    { "help",    "bu yardım" },
+    { "ls",      "dizin içeriği: ls [yol]" },
+    { "cd",      "dizin değiştir: cd [yol]" },
+    { "pwd",     "bulunduğun dizin" },
+    { "cat",     "dosya içeriği" },
+    { "tree",    "dizin ağacı" },
+    { "echo",    "yaz: echo metin [> dosya | >> dosya]" },
+    { "mkdir",   "dizin oluştur: mkdir [-p] yol" },
+    { "touch",   "boş dosya" },
+    { "cp",      "kopyala: cp kaynak hedef" },
+    { "rm",      "sil: rm [-r] yol" },
+    { "ps",      "görevler" },
+    { "kill",    "görevi durdur: kill <id>" },
+    { "jobs",    "arka plan işleri (program & ile başlatılır)" },
+    { "history", "komut geçmişi" },
+    { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
+};
+#define NUM_BUILTINS (sizeof builtins / sizeof builtins[0])
+
+static void cmd_help(void) {
+    color(RENK_TURUNCU); printf("Kabuk komutları (ring 3)\n"); color(RENK_NORMAL);
+    for (size_t i = 0; i < NUM_BUILTINS; i++) {
+        color(RENK_TURUNCU); printf("  %-9s", builtins[i][0]); color(RENK_NORMAL);
+        printf("%s\n", builtins[i][1]);
+    }
+    color(RENK_TURUNCU); printf("Programlar (/bin)\n  "); color(RENK_NORMAL);
+    struct anka_dirent e[32];
+    long n = readdir("/bin", e, 32);
+    for (long i = 0; i < n; i++) printf("%s ", e[i].name);
+    printf("\n");
+    color(RENK_TURUNCU); printf("Çekirdek komutları\n"); color(RENK_NORMAL);
+    static char list[4096];
+    kcmd_list(list, sizeof list);
+    for (char *p = list; *p; ) {
+        char *tab = strchr(p, '\t'), *nl = strchr(p, '\n');
+        if (!tab || !nl) break;
+        *tab = '\0';
+        *nl = '\0';
+        bool dup = false;
+        for (size_t i = 0; i < NUM_BUILTINS; i++) if (!strcmp(p, builtins[i][0])) dup = true;
+        if (!dup) {
+            color(RENK_MAVI); printf("  %-9s", p); color(RENK_NORMAL);
+            printf("%s\n", tab + 1);
+        }
+        p = nl + 1;
+    }
+}
+
+// ---- çalıştırma ------------------------------------------------------------------
+
+static bool execute(int argc, char **argv) {
+    const char *c = argv[0];
+    bool background = false;
+    if (argc > 1 && !strcmp(argv[argc - 1], "&")) { background = true; argc--; }
+
+    if (!strcmp(c, "exit") || !strcmp(c, "çık")) return false;
+    if (!strcmp(c, "help")) cmd_help();
+    else if (!strcmp(c, "ls")) cmd_ls(argc, argv);
+    else if (!strcmp(c, "cd")) {
+        const char *p = argc > 1 ? argv[1] : "/";
+        long r = chdir(p);
+        if (r < 0) error("cd", p, r);
+    }
+    else if (!strcmp(c, "pwd")) { char b[256]; getcwd(b, sizeof b); printf("%s\n", b); }
+    else if (!strcmp(c, "cat")) cmd_cat(argc, argv);
+    else if (!strcmp(c, "echo")) cmd_echo(argc, argv);
+    else if (!strcmp(c, "tree")) cmd_tree(argc, argv);
+    else if (!strcmp(c, "cp")) cmd_cp(argc, argv);
+    else if (!strcmp(c, "mkdir") || !strcmp(c, "rm") || !strcmp(c, "touch")) {
+        bool flag = argc > 1 && (!strcmp(argv[1], "-p") || !strcmp(argv[1], "-r"));
+        int first = flag ? 2 : 1;
+        if (argc <= first) { printf("Kullanım: %s %syol\n", c, c[0] == 't' ? "" : "[-p|-r] "); return true; }
+        for (int i = first; i < argc; i++) {
+            long r = c[0] == 'm' ? mkdir(argv[i], flag)
+                   : c[0] == 'r' ? unlink(argv[i], flag)
+                                 : file_write(argv[i], "", 0, true);
+            if (r < 0) error(c, argv[i], r);
+        }
+    }
+    else if (!strcmp(c, "ps")) cmd_ps();
+    else if (!strcmp(c, "kill")) {
+        if (argc < 2) printf("Kullanım: kill <id>\n");
+        else if (kill(atoi(argv[1])) < 0) printf("Görev #%s bulunamadı ya da sonlandırılamaz\n", argv[1]);
+        else printf("Görev #%s'e durma sinyali gönderildi\n", argv[1]);
+    }
+    else if (!strcmp(c, "jobs")) cmd_jobs();
+    else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
+    else if (run_program(argc, argv, background)) { /* program çalıştı */ }
+    else if (kcmd(argv, argc) == E_KOMUT_YOK) {
+        color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
+        printf(" (help)\n");
+    }
+    return true;
+}
+
+int main(void) {
+    color(RENK_TURUNCU); printf("kabuk");
+    color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
+    printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);
+    printf(", Mark ile konuşmak için "); color(RENK_MAVI); printf("mark"); color(RENK_NORMAL); printf(" yaz.\n\n");
+
+    for (;;) {
+        check_jobs();
+        prompt();
+        if (!read_line()) continue;
+        add_history();
+        char work[LINE_MAX + 1];
+        memcpy(work, line, line_len + 1);
+        char *argv[MAX_ARGS];
+        int argc = tokenize(work, argv);
+        if (argc == 0) continue;
+        if (!execute(argc, argv)) break;
+    }
+    printf("Güle güle!\n");
+    return 0;
+}

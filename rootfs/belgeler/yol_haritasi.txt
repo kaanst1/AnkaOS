@@ -11,5 +11,5 @@ AnkaOS yol haritası
 [x] RAM dosya sistemi + initrd
 [x] Diske kalıcı yazma (PCI + AHCI)
 [x] User space: ring 3 programlar, sistem çağrıları
-[ ] Shell'i user space'e taşıma
+[x] Kabuk user space'te (/bin/kabuk), arka plan işleri, malloc
 [ ] Ağ yığını

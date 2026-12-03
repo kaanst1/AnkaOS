@@ -20,12 +20,24 @@ struct task {
     uint64_t space;                 // adres alanı (CR3); 0 = kernel'in
     bool is_user;                   // ring 3'te çalışan bir program mı
     void *cwd;                      // programın çalışma dizini (struct vnode *)
-    int *exit_code_out;             // program bitince çıkış kodu buraya yazılır
-    volatile bool *done_out;        // ve bu bayrak true yapılır (bekleyen shell için)
+    struct proc_status *status;     // program bitince çıkış kodu buraya yazılır (bekleyen ebeveyn için)
+    struct proc_status *children;   // bu programın başlattığı (henüz beklenmemiş) çocuklar
+    uint64_t brk_start, brk_end;    // kullanıcı heap'i (sbrk)
     struct task *next;              // dairesel görev listesi
 };
 
 typedef void (*task_fn)(void *arg);
+
+// Bir programın durum kaydı: ebeveyn wait ile çıkış kodunu okur. Ebeveyn önce biterse kayıt
+// "sahipsiz" kalır ve çocuk bitince kendisi serbest bırakır.
+struct proc_status {
+    uint64_t pid;
+    int code;
+    volatile bool done;
+    bool orphaned;
+    bool heap_allocated;            // kfree edilebilir mi (kernel shell'inki stack'te)
+    struct proc_status *next;       // ebeveynin çocuk listesi
+};
 
 #define SCHED_SLICE_TICKS 10        // bir görev en fazla 10 ms kesintisiz çalışır
 
@@ -52,6 +64,8 @@ struct task_info {
 };
 int sched_list(struct task_info *out, int max);
 uint64_t sched_switch_count(void);
+// Herhangi bir görevin çalışma dizini pred'i sağlıyor mu?
+bool sched_any_cwd(bool (*pred)(void *cwd, void *ctx), void *ctx);
 
 // Özyinelemeli mutex: aynı görev iç içe alabilir; doluysa bekleyen görev CPU'yu bırakır.
 struct rmutex {

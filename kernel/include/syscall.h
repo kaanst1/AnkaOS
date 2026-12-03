@@ -15,6 +15,19 @@
 #define SYS_SET_COLOR   9   // (0xRRGGBB)
 #define SYS_TIME        10  // (struct anka_time *)
 #define SYS_KEY_READY   11  // () -> 1 tuş bekliyor, 0 yok
+#define SYS_SBRK        12  // (artış) -> eski heap sonu ya da negatif hata
+#define SYS_SPAWN       13  // (yol, argv[], argc) -> pid ya da negatif hata
+#define SYS_WAIT        14  // (pid, bekle?) -> çıkış kodu; -11 hâlâ çalışıyor; -10 böyle çocuk yok
+#define SYS_KILL        15  // (pid) -> 0 / -1
+#define SYS_CHDIR       16  // (yol)
+#define SYS_GETCWD      17  // (tampon, boyut)
+#define SYS_READDIR     18  // (yol, struct anka_dirent[], en fazla) -> girdi sayısı
+#define SYS_STAT        19  // (yol, struct anka_stat *)
+#define SYS_MKDIR       20  // (yol, üst dizinler de?)
+#define SYS_UNLINK      21  // (yol, özyinelemeli?)
+#define SYS_PS          22  // (struct anka_task[], en fazla) -> görev sayısı
+#define SYS_KCMD        23  // (argv[], argc) -> 0; -100 böyle çekirdek komutu yok
+#define SYS_KCMD_LIST   24  // (tampon, boyut): "ad\taçıklama\n" satırları
 
 #define SYSCALL_VECTOR 0x80
 

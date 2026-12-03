@@ -727,15 +727,34 @@ static void cmd_help(int argc, char **argv) {
     }
 }
 
+bool shell_kernel_command(int argc, char **argv) {
+    if (!cwd) cwd = vfs_root();
+    for (size_t i = 0; i < NUM_COMMANDS; i++) {
+        if (streq(argv[0], commands[i].name)) {
+            commands[i].fn(argc, argv);
+            return true;
+        }
+    }
+    return false;
+}
+
+int shell_kernel_command_list(char *buf, int size) {
+    int n = 0;
+    for (size_t i = 0; i < NUM_COMMANDS && n < size - 1; i++)
+        n += ksnprintf(buf + n, (size_t)(size - n), "%s\t%s\n", commands[i].name, commands[i].help);
+    if (n >= size) n = size - 1;
+    buf[n] = '\0';
+    return n;
+}
+
 // ---- çalıştırma --------------------------------------------------------------
 
 // Programı ayrı bir süreçte (ring 3) başlatır ve bitmesini bekler. Ctrl+C programı durdurur.
 static void run_program(const char *path, int argc, char **argv) {
-    int code = 0;
-    volatile bool done = false;
+    struct proc_status st = { 0 };
     const char *err = NULL;
     keyboard_take_ctrl_c();     // eski bayrağı temizle
-    struct task *t = process_spawn(path, argc, argv, cwd, &code, &done, &err);
+    struct task *t = process_spawn(path, argc, argv, cwd, &st, &err);
     if (!t) {
         console_set_color(COLOR_ERR);
         kprintf("%s: %s\n", argv[0], err);
@@ -744,7 +763,7 @@ static void run_program(const char *path, int argc, char **argv) {
     }
     uint64_t id = t->id;        // t, program bitince serbest bırakılır: sonra kullanma
     bool interrupted = false;
-    while (!done) {
+    while (!st.done) {
         if (!interrupted && keyboard_take_ctrl_c()) {
             interrupted = true;
             task_kill(id);
@@ -754,9 +773,9 @@ static void run_program(const char *path, int argc, char **argv) {
     keyboard_flush();           // programın okumadığı tuşlar shell'e kalmasın
     console_set_color(COLOR_TEXT);
     if (interrupted) kprintf("^C\n");
-    if (code != 0) {
+    if (st.code != 0) {
         console_set_color(COLOR_DIM);
-        kprintf("[%s çıkış kodu %d]\n", argv[0], code);
+        kprintf("[%s çıkış kodu %d]\n", argv[0], st.code);
         console_set_color(COLOR_TEXT);
     }
 }

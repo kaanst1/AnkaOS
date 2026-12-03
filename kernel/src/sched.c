@@ -42,7 +42,7 @@ static void idle_fn(void *arg) {
 
 void sched_init(void) {
     boot_task.id = 0;
-    copy_name(boot_task.name, "shell");
+    copy_name(boot_task.name, "init");
     boot_task.state = TASK_RUNNING;
     boot_task.next = &boot_task;
     current = &boot_task;
@@ -210,6 +210,18 @@ int sched_list(struct task_info *out, int max) {
     } while (t != &boot_task);
     irq_restore(f);
     return n;
+}
+
+bool sched_any_cwd(bool (*pred)(void *cwd, void *ctx), void *ctx) {
+    uint64_t f = irq_save();
+    struct task *t = current;
+    bool found = false;
+    do {
+        if (t->cwd && t->state != TASK_DEAD && pred(t->cwd, ctx)) { found = true; break; }
+        t = t->next;
+    } while (t != current);
+    irq_restore(f);
+    return found;
 }
 
 void cpu_idle(void) {
