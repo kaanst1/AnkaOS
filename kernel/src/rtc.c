@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include "rtc.h"
 #include "io.h"
+#include "irq.h"
 
 #define CMOS_ADDR 0x70
 #define CMOS_DATA 0x71
@@ -27,6 +28,8 @@ static uint8_t bcd(uint8_t v) { return (uint8_t)((v & 0x0F) + (v >> 4) * 10); }
 
 void rtc_read(struct rtc_time *t) {
     // Saat okuma sırasında güncellenebilir: iki ardışık okuma aynı olana kadar tekrarla
+    // Seç-oku port protokolü yarıda kesilmesin (UI saati ve dosya sistemi aynı anda okuyabilir)
+    uint64_t f = irq_save();
     struct rtc_time a, b;
     read_raw(&b);
     do {
@@ -36,6 +39,7 @@ void rtc_read(struct rtc_time *t) {
              a.day != b.day || a.month != b.month || a.year != b.year);
 
     uint8_t status_b = cmos(0x0B);
+    irq_restore(f);
     bool pm = b.hour & 0x80;
     b.hour &= 0x7F;
     if (!(status_b & 0x04)) { // BCD kodlu

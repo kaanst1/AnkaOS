@@ -18,7 +18,8 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -ffreestanding -fno-stack-protector -fno-stack-check \
           -fno-PIC -fno-lto -m64 -march=x86-64 -mabi=sysv \
           -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
-          -mcmodel=kernel -Ivendor/include -Ikernel/include
+          -mcmodel=kernel -Ivendor/include -Ikernel/include \
+          -MMD -MP   # başlık (.h) bağımlılıklarını takip et: .h değişince ilgili .c'ler yeniden derlensin
 
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T kernel/linker.ld
 
@@ -29,6 +30,8 @@ endif
 
 SRCS := $(shell find kernel/src -name '*.c' -o -name '*.S')
 OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
+-include $(OBJS:.o=.d)
+.DEFAULT_GOAL := all   # .d dosyalarındaki hedefler varsayılanı ezmesin
 
 .PHONY: all run run-ai run-headless clean distclean
 
@@ -58,11 +61,19 @@ build/%.S.o: kernel/src/%.S
 $(KERNEL): $(OBJS) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@
 
+# --- initrd: rootfs/ klasörü ustar arşivi olarak (Limine modülü) ---
+# COPYFILE_DISABLE: macOS'un ._ dosyalarını ekleme; ustar: pax başlıkları olmasın
+INITRD := build/initrd.tar
+$(INITRD): $(shell find rootfs -type f)
+	@mkdir -p build
+	COPYFILE_DISABLE=1 tar --format=ustar --exclude .DS_Store --exclude .keep -cf $@ -C rootfs .
+
 # --- Bootable ISO (BIOS + UEFI) ---
-$(ISO): $(KERNEL) limine.conf vendor/limine/limine
+$(ISO): $(KERNEL) $(INITRD) limine.conf vendor/limine/limine
 	rm -rf build/iso_root
 	mkdir -p build/iso_root/boot/limine build/iso_root/EFI/BOOT
 	cp $(KERNEL) build/iso_root/boot/kernel
+	cp $(INITRD) build/iso_root/boot/initrd.tar
 	cp limine.conf vendor/limine/limine-bios.sys vendor/limine/limine-bios-cd.bin \
 	   vendor/limine/limine-uefi-cd.bin build/iso_root/boot/limine/
 	cp vendor/limine/BOOTX64.EFI vendor/limine/BOOTIA32.EFI build/iso_root/EFI/BOOT/

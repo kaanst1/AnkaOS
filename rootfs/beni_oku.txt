@@ -1,0 +1,15 @@
+AnkaOS'a hoş geldin!
+
+Bu dosya önyükleme diskinden geldi: derleme sırasında rootfs/ klasörü bir
+tar arşivine (initrd) paketlenir, Limine onu belleğe yükler, kernel de
+açılışta açıp RAM dosya sistemine yerleştirir.
+
+Denemek için:
+  ls               dizin içeriği
+  cd belgeler      dizin değiştir
+  cat merhaba.txt  dosyayı oku
+  tree /           tüm ağaç
+  echo selam > /ev/not.txt   dosyaya yaz
+
+Not: Dosya sistemi şimdilik bellekte. Kapatınca yaptığın değişiklikler
+kaybolur; diske yazma sıradaki adım.

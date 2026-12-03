@@ -43,6 +43,15 @@ struct task_info {
 int sched_list(struct task_info *out, int max);
 uint64_t sched_switch_count(void);
 
+// Özyinelemeli mutex: aynı görev iç içe alabilir; doluysa bekleyen görev CPU'yu bırakır.
+struct rmutex {
+    volatile int locked;
+    struct task *owner;
+    int depth;
+};
+void rmutex_lock(struct rmutex *m);
+void rmutex_unlock(struct rmutex *m);
+
 // GUI kilidi: konsol, pencere yöneticisi ve ekran çizimi tek seferde tek görev tarafından
 // yapılabilir. Özyinelemeli (aynı görev iç içe alabilir); doluysa bekleyen görev CPU'yu bırakır.
 void gui_lock(void);

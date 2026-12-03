@@ -24,6 +24,10 @@ düğmesine tekrar basınca küçülür. Pencereler başlık çubuğundan sürü
 düğmeler: kırmızı kapat, sarı küçült, yeşil tam ekran (terminal). Terminalden de açılabilir: `open sistem`,
 `windows` açık pencereleri listeler. Üst çubukta saat Mac'in yerel saatini gösterir.
 
+**Dosyalar:** `rootfs/` klasörü derlemede bir tar arşivine (initrd) paketlenir; açılışta RAM dosya
+sistemine açılır. Komutlar: `ls`, `cd`, `pwd`, `cat`, `tree`, `mkdir [-p]`, `touch`, `cp`, `rm [-r]`,
+`echo metin > dosya` / `>> dosya`. Değişiklikler şimdilik bellekte, kapatınca kaybolur.
+
 **Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
 pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
 `ps` görevleri ve CPU kullanımını gösterir, `kill <id>` bir görevi durdurur.
@@ -75,6 +79,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/pmm.c` | Fiziksel bellek: Limine bellek haritası + bitmap, 4 KiB sayfalar |
 | `kernel/src/vmm.c` | Sanal bellek: 4 seviyeli sayfa tabloları, map/unmap/translate |
 | `kernel/src/heap.c` | Kernel heap: `kmalloc`/`kfree`/`krealloc`, blok birleştirme, bozulma kontrolü |
+| `kernel/src/vfs.c` | RAM dosya sistemi (dizin ağacı, yol çözümleme) + initrd (ustar) yükleyici |
+| `rootfs/` | initrd içeriği: açılışta `/` altına açılır |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -91,7 +97,9 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Fiziksel/sanal bellek yönetimi, kernel heap (`mem`, `memtest` komutları)
 - [x] Pencere yöneticisi + compositor: çoklu pencere, odak, sürükleme, kapat/küçült/tam ekran, görev çubuğu
 - [x] APIC + I/O APIC (ACPI MADT), kesintili multitasking (`ps`, `demo`, `kill`)
-- [ ] Dosya sistemi, user space, shell
+- [x] RAM dosya sistemi + initrd (dosya komutları, `echo >` yönlendirme)
+- [ ] Diske kalıcı yazma (PCI + AHCI/virtio)
+- [ ] User space, ayrı programlar
 
 ## Lisanslar
 

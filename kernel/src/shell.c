@@ -15,6 +15,9 @@
 #include "mm.h"
 #include "mouse.h"
 #include "sched.h"
+#include "vfs.h"
+#include "gfx.h"
+#include "rtc.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -25,6 +28,8 @@
 #define COLOR_DIM    0x8D8B85
 #define COLOR_ERR    0xEF476F
 #define COLOR_MARK   0x4CC9F0
+#define COLOR_DIR    0x4CC9F0
+#define COLOR_PATH   0x7FD1AE
 
 // Satır, Unicode kod noktası dizisi olarak tutulur (backspace bir karakteri tam siler).
 static uint32_t line[LINE_MAX];
@@ -54,9 +59,17 @@ static bool streq(const char *a, const char *b) {
     return *a == *b;
 }
 
+static struct vnode *cwd;     // çalışma dizini
+
 static void prompt(void) {
+    char path[VFS_PATH_MAX];
+    vfs_path(cwd ? cwd : vfs_root(), path, sizeof path);
     console_set_color(COLOR_PROMPT);
     kprintf("anka");
+    console_set_color(COLOR_DIM);
+    kprintf(":");
+    console_set_color(COLOR_PATH);
+    kprintf("%s", path);
     console_set_color(COLOR_DIM);
     kprintf("> ");
     console_set_color(COLOR_TEXT);
@@ -88,9 +101,39 @@ static void cmd_help(int argc, char **argv);
 
 static void cmd_clear(int argc, char **argv) { (void)argc; (void)argv; console_clear(); }
 
+static void fs_error(const char *what, const char *path, int err) {
+    console_set_color(COLOR_ERR);
+    kprintf("%s: %s: %s\n", what, path, vfs_strerror(err));
+    console_set_color(COLOR_TEXT);
+}
+
+// echo metin            -> ekrana
+// echo metin > dosya    -> dosyaya yaz (üzerine)
+// echo metin >> dosya   -> dosyanın sonuna ekle
 static void cmd_echo(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) kprintf("%s%s", argv[i], i + 1 < argc ? " " : "");
-    kprintf("\n");
+    int redirect = -1;
+    for (int i = 1; i < argc; i++)
+        if (streq(argv[i], ">") || streq(argv[i], ">>")) { redirect = i; break; }
+    int end = redirect < 0 ? argc : redirect;
+
+    if (redirect < 0) {
+        for (int i = 1; i < end; i++) kprintf("%s%s", argv[i], i + 1 < end ? " " : "");
+        kprintf("\n");
+        return;
+    }
+    if (redirect + 1 >= argc) { kprintf("Kullanım: echo metin > dosya\n"); return; }
+    const char *path = argv[redirect + 1];
+    struct vnode *f;
+    int r = vfs_create(cwd, path, &f);
+    if (r != VFS_OK) { fs_error("echo", path, r); return; }
+    bool append = argv[redirect][1] == '>';
+    if (!append) vfs_write(f, "", 0, false);   // üzerine yazarken önce boşalt
+    for (int i = 1; i < end; i++) {
+        size_t len = 0;
+        while (argv[i][len]) len++;
+        vfs_write(f, argv[i], len, true);
+        vfs_write(f, i + 1 < end ? " " : "\n", 1, true);
+    }
 }
 
 static void cmd_uptime(int argc, char **argv) {
@@ -211,6 +254,12 @@ static void cmd_mem(int argc, char **argv) {
     kprintf("  kullanımda       "); print_size(h.used_bytes); kprintf("\n");
     kprintf("  boş              "); print_size(h.free_bytes);
     kprintf("  (%lu blok, %lu boş)\n", h.blocks, h.free_blocks);
+    struct vfs_stats fs;
+    vfs_stats(&fs);
+    console_set_color(COLOR_PROMPT); kprintf("Dosya sistemi (RAM)\n"); console_set_color(COLOR_TEXT);
+    kprintf("  %lu dosya, %lu dizin, ", fs.files, fs.dirs);
+    print_size(fs.bytes);
+    kprintf("\n");
 }
 
 static uint64_t rng_state = 0x2545F4914F6CDD1DULL;
@@ -333,6 +382,204 @@ static void cmd_kill(int argc, char **argv) {
     else kprintf("Görev #%lu bulunamadı ya da sonlandırılamaz (shell/ui/idle)\n", id);
 }
 
+static void print_time(struct rtc_time *t) {
+    kprintf("%02u.%02u %02u:%02u", t->day, t->month, t->hour, t->minute);
+}
+
+// Adı yazıp karakter sayısına (bayt değil: Türkçe harfler 2 bayt) göre boşlukla doldurur
+static void print_padded(const char *name, const char *suffix, int width) {
+    kprintf("%s%s", name, suffix);
+    int chars = (int)(gfx_text_width(name) + gfx_text_width(suffix)) / 8;
+    for (int i = chars; i < width; i++) kprintf(" ");
+}
+
+static void cmd_ls(int argc, char **argv) {
+    const char *path = argc >= 2 ? argv[1] : ".";
+    struct vnode *d;
+    int r = vfs_resolve(cwd, path, &d);
+    if (r != VFS_OK) { fs_error("ls", path, r); return; }
+    if (d->type == VFS_FILE) {
+        kprintf("  ");
+        print_padded(d->name, "", 28);
+        kprintf(" %8lu B  ", d->size);
+        print_time(&d->mtime);
+        kprintf("\n");
+        return;
+    }
+    int count = 0;
+    for (struct vnode *c = d->first_child; c; c = c->next_sibling, count++) {
+        kprintf("  ");
+        if (c->type == VFS_DIR) {
+            console_set_color(COLOR_DIR);
+            print_padded(c->name, "/", 28);
+            console_set_color(COLOR_TEXT);
+            kprintf(" %8s    ", "dizin");
+        } else {
+            print_padded(c->name, "", 28);
+            kprintf(" %8lu B  ", c->size);
+        }
+        console_set_color(COLOR_DIM);
+        print_time(&c->mtime);
+        console_set_color(COLOR_TEXT);
+        kprintf("\n");
+    }
+    if (count == 0) { console_set_color(COLOR_DIM); kprintf("  (boş)\n"); console_set_color(COLOR_TEXT); }
+}
+
+static void cmd_cd(int argc, char **argv) {
+    const char *path = argc >= 2 ? argv[1] : "/";
+    struct vnode *d;
+    int r = vfs_resolve(cwd, path, &d);
+    if (r == VFS_OK && d->type != VFS_DIR) r = VFS_ENOTDIR;
+    if (r != VFS_OK) { fs_error("cd", path, r); return; }
+    cwd = d;
+}
+
+static void cmd_pwd(int argc, char **argv) {
+    (void)argc; (void)argv;
+    char path[VFS_PATH_MAX];
+    vfs_path(cwd, path, sizeof path);
+    kprintf("%s\n", path);
+}
+
+static void cmd_cat(int argc, char **argv) {
+    if (argc < 2) { kprintf("Kullanım: cat dosya\n"); return; }
+    for (int i = 1; i < argc; i++) {
+        struct vnode *f;
+        int r = vfs_resolve(cwd, argv[i], &f);
+        if (r == VFS_OK && f->type == VFS_DIR) r = VFS_EISDIR;
+        if (r != VFS_OK) { fs_error("cat", argv[i], r); continue; }
+        // Parça parça bas; çok baytlı UTF-8 karakterleri parçalar arasında bölme
+        char buf[257];
+        uint64_t off = 0;
+        bool last_nl = true;
+        for (;;) {
+            int64_t n = vfs_read(f, off, buf, 256);
+            if (n <= 0) break;
+            int64_t cut = n;
+            if (off + (uint64_t)n < f->size)
+                while (cut > 0 && ((uint8_t)buf[cut - 1] & 0xC0) == 0x80) cut--;  // devam baytı
+            if (cut > 0 && ((uint8_t)buf[cut - 1] & 0xC0) == 0xC0 && off + (uint64_t)n < f->size) cut--; // yarım başlangıç
+            if (cut <= 0) cut = n;
+            buf[cut] = '\0';
+            kprintf("%s", buf);
+            last_nl = buf[cut - 1] == '\n';
+            off += (uint64_t)cut;
+        }
+        if (!last_nl) kprintf("\n");
+    }
+}
+
+static void cmd_mkdir(int argc, char **argv) {
+    bool parents = argc >= 2 && streq(argv[1], "-p");
+    int first = parents ? 2 : 1;
+    if (argc <= first) { kprintf("Kullanım: mkdir [-p] dizin\n"); return; }
+    for (int i = first; i < argc; i++) {
+        int r = vfs_mkdir(cwd, argv[i], parents, NULL);
+        if (r != VFS_OK) fs_error("mkdir", argv[i], r);
+    }
+}
+
+static void cmd_touch(int argc, char **argv) {
+    if (argc < 2) { kprintf("Kullanım: touch dosya\n"); return; }
+    for (int i = 1; i < argc; i++) {
+        struct vnode *f;
+        int r = vfs_create(cwd, argv[i], &f);
+        if (r != VFS_OK) fs_error("touch", argv[i], r);
+        else rtc_read(&f->mtime);
+    }
+}
+
+static void cmd_rm(int argc, char **argv) {
+    bool recursive = argc >= 2 && streq(argv[1], "-r");
+    int first = recursive ? 2 : 1;
+    if (argc <= first) { kprintf("Kullanım: rm [-r] yol\n"); return; }
+    for (int i = first; i < argc; i++) {
+        int r = vfs_remove(cwd, argv[i], recursive, cwd);
+        if (r != VFS_OK) fs_error("rm", argv[i], r);
+    }
+}
+
+static void cmd_cp(int argc, char **argv) {
+    if (argc != 3) { kprintf("Kullanım: cp kaynak hedef\n"); return; }
+    struct vnode *src, *dst;
+    int r = vfs_resolve(cwd, argv[1], &src);
+    if (r == VFS_OK && src->type == VFS_DIR) r = VFS_EISDIR;
+    if (r != VFS_OK) { fs_error("cp", argv[1], r); return; }
+    // Hedef bir dizinse içine aynı adla kopyala
+    char target[VFS_PATH_MAX];
+    struct vnode *d;
+    if (vfs_resolve(cwd, argv[2], &d) == VFS_OK && d->type == VFS_DIR) {
+        vfs_path(d, target, sizeof target);
+        size_t n = 0;
+        while (target[n]) n++;
+        if (n > 1 && n < sizeof target - 1) target[n++] = '/';
+        for (size_t i = 0; src->name[i] && n < sizeof target - 1; i++) target[n++] = src->name[i];
+        target[n] = '\0';
+    } else {
+        size_t n = 0;
+        for (; argv[2][n] && n < sizeof target - 1; n++) target[n] = argv[2][n];
+        target[n] = '\0';
+    }
+    r = vfs_create(cwd, target, &dst);
+    if (r == VFS_OK && dst == src) return;
+    if (r == VFS_OK) {
+        uint8_t *tmp = kmalloc(src->size ? src->size : 1);
+        if (!tmp) r = VFS_ENOMEM;
+        else {
+            int64_t n = vfs_read(src, 0, tmp, src->size);
+            r = vfs_write(dst, tmp, (uint64_t)(n > 0 ? n : 0), false);
+            kfree(tmp);
+        }
+    }
+    if (r != VFS_OK) fs_error("cp", target, r);
+}
+
+static void tree_walk(struct vnode *d, char *prefix, size_t plen, int *dirs, int *files) {
+    for (struct vnode *c = d->first_child; c; c = c->next_sibling) {
+        bool last = c->next_sibling == NULL;
+        console_set_color(COLOR_DIM);
+        kprintf("%s%s", prefix, last ? "`-- " : "|-- ");
+        if (c->type == VFS_DIR) {
+            console_set_color(COLOR_DIR);
+            kprintf("%s/\n", c->name);
+            console_set_color(COLOR_TEXT);
+            (*dirs)++;
+            if (plen + 4 < 128) {
+                const char *add = last ? "    " : "|   ";
+                for (int i = 0; i < 4; i++) prefix[plen + i] = add[i];
+                prefix[plen + 4] = '\0';
+                tree_walk(c, prefix, plen + 4, dirs, files);
+                prefix[plen] = '\0';
+            }
+        } else {
+            console_set_color(COLOR_TEXT);
+            kprintf("%s", c->name);
+            console_set_color(COLOR_DIM);
+            kprintf("  (%lu B)\n", c->size);
+            console_set_color(COLOR_TEXT);
+            (*files)++;
+        }
+    }
+}
+
+static void cmd_tree(int argc, char **argv) {
+    const char *path = argc >= 2 ? argv[1] : ".";
+    struct vnode *d;
+    int r = vfs_resolve(cwd, path, &d);
+    if (r == VFS_OK && d->type != VFS_DIR) r = VFS_ENOTDIR;
+    if (r != VFS_OK) { fs_error("tree", path, r); return; }
+    char full[VFS_PATH_MAX];
+    vfs_path(d, full, sizeof full);
+    console_set_color(COLOR_DIR);
+    kprintf("%s\n", full);
+    console_set_color(COLOR_TEXT);
+    char prefix[132] = "";
+    int dirs = 0, files = 0;
+    tree_walk(d, prefix, 0, &dirs, &files);
+    kprintf("%d dizin, %d dosya\n", dirs, files);
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     kprintf("Yeniden başlatılıyor...\n");
@@ -365,6 +612,15 @@ static const struct command commands[] = {
     { "mark",    "Mark (ANKA) ile konuş: mark [soru]",  cmd_mark },
     { "mem",     "bellek kullanımı",                   cmd_mem },
     { "memtest", "kmalloc/kfree stres testi",          cmd_memtest },
+    { "ls",      "dizin içeriği: ls [yol]",            cmd_ls },
+    { "cd",      "dizin değiştir: cd [yol]",           cmd_cd },
+    { "pwd",     "bulunduğun dizin",                   cmd_pwd },
+    { "cat",     "dosya içeriğini göster",             cmd_cat },
+    { "tree",    "dizin ağacı: tree [yol]",            cmd_tree },
+    { "mkdir",   "dizin oluştur: mkdir [-p] yol",      cmd_mkdir },
+    { "touch",   "boş dosya oluştur",                  cmd_touch },
+    { "cp",      "dosya kopyala: cp kaynak hedef",     cmd_cp },
+    { "rm",      "sil: rm [-r] yol",                   cmd_rm },
     { "open",    "pencere aç: open sistem|hakkinda",   cmd_open },
     { "ps",      "çalışan görevler",                   cmd_ps },
     { "demo",    "demo görevi: demo [yogun]",          cmd_demo },
@@ -492,6 +748,7 @@ static bool read_line(void (*prompt_fn)(void)) {
 }
 
 void shell_run(void) {
+    cwd = vfs_root();
     kprintf("Komutlar için ");
     console_set_color(COLOR_PROMPT);
     kprintf("help");

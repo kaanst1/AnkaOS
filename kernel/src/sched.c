@@ -197,28 +197,28 @@ void cpu_idle(void) {
     else __asm__ volatile ("sti; hlt");
 }
 
-// ---- GUI kilidi ----------------------------------------------------------------
+// ---- Kilitler ----------------------------------------------------------------
 
-static volatile int gui_locked;
-static struct task *gui_owner;
-static int gui_depth;
 static bool panic_bypass;
 
-void gui_lock(void) {
+void rmutex_lock(struct rmutex *m) {
     if (!active || panic_bypass) return;
-    if (gui_owner == current) { gui_depth++; return; }
-    while (__atomic_exchange_n(&gui_locked, 1, __ATOMIC_ACQUIRE)) task_yield();
-    gui_owner = current;
-    gui_depth = 1;
+    if (m->owner == current) { m->depth++; return; }
+    while (__atomic_exchange_n(&m->locked, 1, __ATOMIC_ACQUIRE)) task_yield();
+    m->owner = current;
+    m->depth = 1;
 }
 
-void gui_unlock(void) {
+void rmutex_unlock(struct rmutex *m) {
     if (!active || panic_bypass) return;
-    if (gui_owner != current) return;
-    if (--gui_depth == 0) {
-        gui_owner = NULL;
-        __atomic_store_n(&gui_locked, 0, __ATOMIC_RELEASE);
+    if (m->owner != current) return;
+    if (--m->depth == 0) {
+        m->owner = NULL;
+        __atomic_store_n(&m->locked, 0, __ATOMIC_RELEASE);
     }
 }
 
+static struct rmutex gui_mutex;
+void gui_lock(void) { rmutex_lock(&gui_mutex); }
+void gui_unlock(void) { rmutex_unlock(&gui_mutex); }
 void gui_lock_panic_bypass(void) { panic_bypass = true; }

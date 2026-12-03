@@ -18,6 +18,7 @@
 #include "ui.h"
 #include "mm.h"
 #include "sched.h"
+#include "vfs.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -46,6 +47,12 @@ static volatile struct limine_hhdm_request hhdm_request = {
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_rsdp_request rsdp_request = {
     .id = LIMINE_RSDP_REQUEST_ID,
+    .revision = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_module_request module_request = {
+    .id = LIMINE_MODULE_REQUEST_ID,
     .revision = 0,
 };
 
@@ -131,6 +138,19 @@ void kmain(void) {
         if (ok) klog_ok("Kernel heap hazır (kmalloc/kfree öz-testi geçti)");
         else klog_err("Kernel heap öz-testi başarısız");
     }
+
+    // Dosya sistemi + initrd (Limine'nin yüklediği tar modülü)
+    vfs_init();
+    if (module_request.response && module_request.response->module_count > 0) {
+        struct limine_file *m = module_request.response->modules[0];
+        int n = vfs_load_tar(m->address, m->size);
+        if (n >= 0) klog_ok("Dosya sistemi: initrd'den %d dosya yüklendi (%lu KiB)", n, m->size >> 10);
+        else klog_err("initrd okunamadı: %s", vfs_strerror(n));
+    } else {
+        klog_warn("initrd modülü yok, dosya sistemi boş başlıyor");
+    }
+    vfs_mkdir(vfs_root(), "/tmp", false, NULL);
+    vfs_mkdir(vfs_root(), "/ev", false, NULL);
 
     // Pencere yöneticisi heap'e ihtiyaç duyuyor: buraya kadarki loglar konsolda birikti
     if (ui_init()) klog_ok("Pencere yöneticisi hazır (compositor, %ux%u)", gfx_width(), gfx_height());
