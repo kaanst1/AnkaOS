@@ -19,6 +19,9 @@
 #include "mm.h"
 #include "sched.h"
 #include "vfs.h"
+#include "pci.h"
+#include "ahci.h"
+#include "store.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -85,6 +88,52 @@ static void trigger_test_exception(void) {
 #endif
 }
 
+// ---- Dosya sistemi: disk varsa diskten, yoksa initrd'den ------------------------
+
+static void load_initrd(void) {
+    if (module_request.response && module_request.response->module_count > 0) {
+        struct limine_file *m = module_request.response->modules[0];
+        int n = vfs_load_tar(m->address, m->size);
+        if (n >= 0) klog_ok("Dosya sistemi: initrd'den %d dosya yüklendi (%lu KiB)", n, m->size >> 10);
+        else klog_err("initrd okunamadı: %s", vfs_strerror(n));
+    } else {
+        klog_warn("initrd modülü yok, dosya sistemi boş başlıyor");
+    }
+}
+
+static void storage_init(void) {
+    int devices = pci_scan();
+    if (ahci_init()) {
+        const struct disk_info *d = disk_get();
+        klog_ok("PCI: %d cihaz. Disk: %s, %lu MiB (AHCI port %d)", devices, d->model,
+                d->sectors * SECTOR_SIZE >> 20, d->port);
+    } else {
+        klog_warn("PCI: %d cihaz, SATA disk yok: dosyalar kalıcı değil", devices);
+    }
+
+    int files = 0;
+    enum store_load_result r = store_load(&files);
+    if (r == STORE_LOADED) {
+        struct store_info si;
+        store_get_info(&si);
+        klog_ok("Dosya sistemi: diskten %d dosya yüklendi (görüntü #%lu)", files, si.generation);
+    } else {
+        if (r == STORE_CORRUPT) klog_warn("Diskteki görüntüler bozuk, initrd kullanılıyor");
+        load_initrd();
+    }
+    vfs_mkdir(vfs_root(), "/tmp", false, NULL);
+    vfs_mkdir(vfs_root(), "/ev", false, NULL);
+
+    if (r == STORE_EMPTY) {
+        if (store_sync()) klog_ok("Disk ilk kez biçimlendirildi, dosyalar diske yazıldı");
+        else klog_err("Disk biçimlendirilemedi");
+    }
+    if (r != STORE_NO_DISK) {
+        task_create("sync", store_task, NULL, false);
+        klog_ok("Kalıcılık: değişiklikler 2 sn içinde diske yazılır (hemen: sync)");
+    }
+}
+
 // ---- Giriş noktası -----------------------------------------------------------
 
 void kmain(void) {
@@ -139,18 +188,7 @@ void kmain(void) {
         else klog_err("Kernel heap öz-testi başarısız");
     }
 
-    // Dosya sistemi + initrd (Limine'nin yüklediği tar modülü)
     vfs_init();
-    if (module_request.response && module_request.response->module_count > 0) {
-        struct limine_file *m = module_request.response->modules[0];
-        int n = vfs_load_tar(m->address, m->size);
-        if (n >= 0) klog_ok("Dosya sistemi: initrd'den %d dosya yüklendi (%lu KiB)", n, m->size >> 10);
-        else klog_err("initrd okunamadı: %s", vfs_strerror(n));
-    } else {
-        klog_warn("initrd modülü yok, dosya sistemi boş başlıyor");
-    }
-    vfs_mkdir(vfs_root(), "/tmp", false, NULL);
-    vfs_mkdir(vfs_root(), "/ev", false, NULL);
 
     // Pencere yöneticisi heap'e ihtiyaç duyuyor: buraya kadarki loglar konsolda birikti
     if (ui_init()) klog_ok("Pencere yöneticisi hazır (compositor, %ux%u)", gfx_width(), gfx_height());
@@ -183,6 +221,8 @@ void kmain(void) {
     ai_init();
     if (ai_available()) klog_ok("Mark AI köprüsü bağlı (COM2)");
     else klog_warn("Mark AI köprüsü yok (make run-ai ile başlat)");
+
+    storage_init();
 
     trigger_test_exception();
 

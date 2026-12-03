@@ -11,8 +11,14 @@ KERNEL  := build/kernel.elf
 
 LIMINE_BRANCH := v11.x-binary
 
+# Kalıcı disk imajı (make clean silmez; sıfırlamak için: make disk-reset)
+DISK := anka-disk.img
+DISK_MB := 64
+
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
-QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime
+# Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
+QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime \
+              -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0
 
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -ffreestanding -fno-stack-protector -fno-stack-check \
@@ -33,7 +39,7 @@ OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
 -include $(OBJS:.o=.d)
 .DEFAULT_GOAL := all   # .d dosyalarındaki hedefler varsayılanı ezmesin
 
-.PHONY: all run run-ai run-headless clean distclean
+.PHONY: all run run-ai run-headless clean distclean disk-reset
 
 all: $(ISO)
 
@@ -84,7 +90,7 @@ $(ISO): $(KERNEL) $(INITRD) limine.conf vendor/limine/limine
 		build/iso_root -o $(ISO) 2>/dev/null
 	./vendor/limine/limine bios-install $(ISO)
 
-run: $(ISO)
+run: $(ISO) $(DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial stdio
 
 # Mark (ANKA) AI köprüsüyle çalıştırır: COM2 bir unix socket'e bağlanır,
@@ -94,15 +100,21 @@ AI_SOCK := build/anka-ai.sock
 AI_QEMU_FLAGS := -chardev socket,id=ai,path=$(AI_SOCK),server=on,wait=off -device isa-serial,chardev=ai
 ANKA_URL ?= http://127.0.0.1:8000
 
-run-ai: $(ISO)
+run-ai: $(ISO) $(DISK)
 	@rm -f $(AI_SOCK)
 	@python3 tools/anka_bridge.py --socket $(AI_SOCK) --url $(ANKA_URL) & BRIDGE=$$!; \
 	$(QEMU) $(QEMU_FLAGS) -serial stdio $(AI_QEMU_FLAGS); \
 	kill $$BRIDGE 2>/dev/null; rm -f $(AI_SOCK)
 
 # Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
-run-headless: $(ISO)
+run-headless: $(ISO) $(DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial stdio -display none
+
+$(DISK):
+	dd if=/dev/zero of=$@ bs=1m count=$(DISK_MB) 2>/dev/null
+
+disk-reset:
+	rm -f $(DISK)
 
 clean:
 	rm -rf build $(ISO)

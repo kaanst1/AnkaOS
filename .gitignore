@@ -3,3 +3,4 @@ vendor/
 *.iso
 .DS_Store
 __pycache__/
+anka-disk.img

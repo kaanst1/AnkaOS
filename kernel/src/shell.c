@@ -18,6 +18,9 @@
 #include "vfs.h"
 #include "gfx.h"
 #include "rtc.h"
+#include "store.h"
+#include "ahci.h"
+#include "pci.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -580,8 +583,82 @@ static void cmd_tree(int argc, char **argv) {
     kprintf("%d dizin, %d dosya\n", dirs, files);
 }
 
+static void sync_before_exit(void) {
+    struct store_info si;
+    store_get_info(&si);
+    if (si.disk && si.dirty) {
+        kprintf("Kaydedilmemiş değişiklikler diske yazılıyor... ");
+        kprintf(store_sync() ? "tamam\n" : "BAŞARISIZ\n");
+    }
+}
+
+static void cmd_sync(int argc, char **argv) {
+    (void)argc; (void)argv;
+    struct store_info si;
+    store_get_info(&si);
+    if (!si.disk) { kprintf("Disk yok: dosyalar kalıcı değil\n"); return; }
+    if (store_sync()) {
+        store_get_info(&si);
+        kprintf("Diske yazıldı: görüntü #%lu, yuva %d, ", si.generation, si.slot);
+        print_size(si.bytes);
+        kprintf("\n");
+    } else {
+        kprintf("Diske yazılamadı\n");
+    }
+}
+
+static void cmd_disk(int argc, char **argv) {
+    const struct disk_info *d = disk_get();
+    if (!d->present) { kprintf("SATA disk yok (QEMU'yu 'make run' ile başlat)\n"); return; }
+    if (argc >= 2 && streq(argv[1], "sifirla")) {
+        if (argc < 3 || !streq(argv[2], "evet")) {
+            kprintf("Diskteki tüm dosyalar silinir, sonraki açılış initrd'den başlar.\n");
+            kprintf("Emin misin? Onaylamak için: disk sifirla evet\n");
+            return;
+        }
+        kprintf(store_wipe() ? "Disk sıfırlandı. Bu oturumdaki değişiklikler artık kaydedilmeyecek.\n"
+                             : "Disk sıfırlanamadı\n");
+        return;
+    }
+    struct store_info si;
+    store_get_info(&si);
+    console_set_color(COLOR_PROMPT); kprintf("Disk\n"); console_set_color(COLOR_TEXT);
+    kprintf("  model            %s (AHCI port %d)\n", d->model, d->port);
+    kprintf("  boyut            "); print_size(d->sectors * SECTOR_SIZE);
+    kprintf("  (%lu sektör)\n", d->sectors);
+    console_set_color(COLOR_PROMPT); kprintf("Kalıcı dosya sistemi\n"); console_set_color(COLOR_TEXT);
+    kprintf("  son görüntü      #%lu, yuva %d, ", si.generation, si.slot); print_size(si.bytes); kprintf("\n");
+    kprintf("  yuva kapasitesi  "); print_size(si.slot_bytes); kprintf("\n");
+    kprintf("  bu oturumda      %lu kez yazıldı\n", si.syncs);
+    kprintf("  durum            %s\n", si.dirty ? "kaydedilmemiş değişiklik var" : "diskle aynı");
+}
+
+static void cmd_lspci(int argc, char **argv) {
+    (void)argc; (void)argv;
+    for (int i = 0; i < pci_count(); i++) {
+        const struct pci_device *d = pci_get(i);
+        kprintf("  %02x:%02x.%u  %04x:%04x  ", d->bus, d->dev, d->func, d->vendor, d->device);
+        console_set_color(COLOR_DIM);
+        kprintf("[%02x%02x]  ", d->class_code, d->subclass);
+        console_set_color(COLOR_TEXT);
+        kprintf("%s\n", pci_class_name(d->class_code, d->subclass));
+    }
+}
+
+static void cmd_shutdown(int argc, char **argv) {
+    (void)argc; (void)argv;
+    sync_before_exit();
+    kprintf("Kapatılıyor...\n");
+    irq_disable();
+    outw(0x604, 0x2000);    // QEMU (q35/ICH9 ACPI PM1a_CNT): S5 uyku = kapat
+    outw(0xB004, 0x2000);   // eski QEMU/Bochs
+    kprintf("Kapatılamadı; bilgisayarı elle kapatabilirsin.\n");
+    for (;;) __asm__ volatile ("hlt");
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
+    sync_before_exit();
     kprintf("Yeniden başlatılıyor...\n");
     irq_disable();
     while (inb(0x64) & 2) { }   // 8042 giriş tamponu boşalsın
@@ -626,9 +703,13 @@ static const struct command commands[] = {
     { "demo",    "demo görevi: demo [yogun]",          cmd_demo },
     { "kill",    "görevi sonlandır: kill <id>",         cmd_kill },
     { "windows", "açık pencereleri listeler",          cmd_windows },
+    { "sync",    "dosyaları şimdi diske yaz",          cmd_sync },
+    { "disk",    "disk bilgisi: disk [sifirla]",       cmd_disk },
+    { "lspci",   "PCI cihazları",                      cmd_lspci },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
     { "reboot",  "bilgisayarı yeniden başlatır",       cmd_reboot },
+    { "kapat",   "kaydedip bilgisayarı kapatır",       cmd_shutdown },
 };
 #define NUM_COMMANDS (sizeof(commands) / sizeof(commands[0]))
 

@@ -24,9 +24,15 @@ düğmesine tekrar basınca küçülür. Pencereler başlık çubuğundan sürü
 düğmeler: kırmızı kapat, sarı küçült, yeşil tam ekran (terminal). Terminalden de açılabilir: `open sistem`,
 `windows` açık pencereleri listeler. Üst çubukta saat Mac'in yerel saatini gösterir.
 
-**Dosyalar:** `rootfs/` klasörü derlemede bir tar arşivine (initrd) paketlenir; açılışta RAM dosya
-sistemine açılır. Komutlar: `ls`, `cd`, `pwd`, `cat`, `tree`, `mkdir [-p]`, `touch`, `cp`, `rm [-r]`,
-`echo metin > dosya` / `>> dosya`. Değişiklikler şimdilik bellekte, kapatınca kaybolur.
+**Dosyalar:** Komutlar: `ls`, `cd`, `pwd`, `cat`, `tree`, `mkdir [-p]`, `touch`, `cp`, `rm [-r]`,
+`echo metin > dosya` / `>> dosya`. Dosyalar **kalıcı**: `make run` repoda `anka-disk.img` (64 MB) disk
+imajı oluşturup QEMU'ya SATA disk olarak bağlar. Değişiklikler 2 saniye içinde otomatik diske yazılır
+(`sync` ile hemen); `kapat` kaydedip kapatır. İlk açılışta disk boşsa `rootfs/` içeriği (initrd) ile
+biçimlendirilir. `disk` durum gösterir, `disk sifirla evet` diski sıfırlar, `make disk-reset` imajı siler.
+
+Disk biçimi bilerek basit: dosya sisteminin anlık görüntüsü bir **tar arşivi** olarak iki yuvadan birine
+yazılır, sektör 0'daki süper blok (CRC32'li) geçerli yuvayı gösterir. Yazma yarıda kesilirse ya da görüntü
+bozulursa önceki görüntüye dönülür. Görüntü Mac'te `tar -tvf` ile okunabilir.
 
 **Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
 pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
@@ -80,7 +86,10 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/vmm.c` | Sanal bellek: 4 seviyeli sayfa tabloları, map/unmap/translate |
 | `kernel/src/heap.c` | Kernel heap: `kmalloc`/`kfree`/`krealloc`, blok birleştirme, bozulma kontrolü |
 | `kernel/src/vfs.c` | RAM dosya sistemi (dizin ağacı, yol çözümleme) + initrd (ustar) yükleyici |
-| `rootfs/` | initrd içeriği: açılışta `/` altına açılır |
+| `kernel/src/pci.c` | PCI veri yolu taraması (`lspci`) |
+| `kernel/src/ahci.c` | AHCI/SATA disk sürücüsü (DMA, sektör okuma/yazma) |
+| `kernel/src/store.c` | Kalıcılık: iki yuvalı, CRC32'li anlık görüntü (süper blok + tar) |
+| `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -98,7 +107,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Pencere yöneticisi + compositor: çoklu pencere, odak, sürükleme, kapat/küçült/tam ekran, görev çubuğu
 - [x] APIC + I/O APIC (ACPI MADT), kesintili multitasking (`ps`, `demo`, `kill`)
 - [x] RAM dosya sistemi + initrd (dosya komutları, `echo >` yönlendirme)
-- [ ] Diske kalıcı yazma (PCI + AHCI/virtio)
+- [x] Diske kalıcı yazma: PCI + AHCI sürücüsü, iki yuvalı anlık görüntü, otomatik sync, `kapat`
 - [ ] User space, ayrı programlar
 
 ## Lisanslar

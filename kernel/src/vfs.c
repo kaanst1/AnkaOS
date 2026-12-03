@@ -6,6 +6,9 @@
 
 static struct vnode root;
 static struct rmutex fs_mutex;
+static volatile uint64_t generation;   // her değişiklikte artar
+
+uint64_t vfs_generation(void) { return generation; }
 
 const char *vfs_strerror(int err) {
     switch (err) {
@@ -106,6 +109,7 @@ static struct vnode *new_node(struct vnode *parent, const char *name, size_t len
     n->next_sibling = *pp;
     *pp = n;
     stamp(parent);
+    generation++;
     return n;
 }
 
@@ -210,6 +214,7 @@ int vfs_remove(struct vnode *cwd, const char *path, bool recursive, struct vnode
         *pp = n->next_sibling;
         stamp(n->parent);
         free_tree(n);
+        generation++;
     }
     rmutex_unlock(&fs_mutex);
     return r;
@@ -232,6 +237,7 @@ int vfs_write(struct vnode *f, const void *data, uint64_t len, bool append) {
         for (uint64_t i = 0; i < len; i++) f->data[start + i] = ((const uint8_t *)data)[i];
         f->size = need;
         stamp(f);
+        generation++;
     }
     rmutex_unlock(&fs_mutex);
     return r;
@@ -300,6 +306,7 @@ int vfs_load_tar(const void *data, uint64_t size) {
         if (h[0] == '\0') break;                         // arşiv sonu (boş blok)
         if (h[257] != 'u' || h[258] != 's' || h[259] != 't') return VFS_EINVAL; // "ustar"
         uint64_t fsize = octal(h + 124, 12);
+        uint64_t mtime = octal(h + 136, 12);
         char type = h[156];
 
         // Tam ad: önek (155) + "/" + ad (100); baştaki "./" atılır
@@ -324,7 +331,8 @@ int vfs_load_tar(const void *data, uint64_t size) {
         bool skip = !*path || (base[0] == '.' && base[1] == '_');
 
         if (!skip && type == '5') {
-            vfs_mkdir(&root, path, true, NULL);
+            struct vnode *d;
+            if (vfs_mkdir(&root, path, true, &d) == VFS_OK && mtime) rtc_from_unix(mtime, &d->mtime);
         } else if (!skip && (type == '0' || type == '\0')) {
             // Önce üst dizinleri oluştur
             char dir[VFS_PATH_MAX];
@@ -333,10 +341,119 @@ int vfs_load_tar(const void *data, uint64_t size) {
             dir[dl] = '\0';
             if (dl) vfs_mkdir(&root, dir, true, NULL);
             struct vnode *f;
-            if (vfs_create(&root, path, &f) == VFS_OK && vfs_write(f, content, fsize, false) == VFS_OK)
+            if (vfs_create(&root, path, &f) == VFS_OK && vfs_write(f, content, fsize, false) == VFS_OK) {
+                if (mtime) rtc_from_unix(mtime, &f->mtime);
                 files++;
+            }
         }
         p = content + ((fsize + 511) & ~511ULL);
     }
     return files;
+}
+
+void vfs_clear(void) {
+    rmutex_lock(&fs_mutex);
+    struct vnode *c = root.first_child;
+    while (c) {
+        struct vnode *nx = c->next_sibling;
+        free_tree(c);
+        c = nx;
+    }
+    root.first_child = NULL;
+    generation++;
+    rmutex_unlock(&fs_mutex);
+}
+
+// ---- tar dışa aktarma ----------------------------------------------------------
+
+static bool is_tmp(struct vnode *n) {
+    return n->parent == &root && n->type == VFS_DIR && name_eq(n->name, "tmp", 3);
+}
+
+static uint64_t export_size(struct vnode *d) {
+    uint64_t total = 0;
+    for (struct vnode *c = d->first_child; c; c = c->next_sibling) {
+        if (is_tmp(c)) continue;
+        total += 512;
+        if (c->type == VFS_DIR) total += export_size(c);
+        else total += (c->size + 511) & ~511ULL;
+    }
+    return total;
+}
+
+static void put_octal(char *field, int width, uint64_t v) {
+    field[width - 1] = '\0';
+    for (int i = width - 2; i >= 0; i--) { field[i] = (char)('0' + (v & 7)); v >>= 3; }
+}
+
+static void put_str(char *field, const char *s, int max) {
+    for (int i = 0; i < max && s[i]; i++) field[i] = s[i];
+}
+
+// path: kökten itibaren "a/b/c" (baştaki / olmadan)
+static uint8_t *export_walk(struct vnode *d, char *path, size_t plen, uint8_t *out) {
+    for (struct vnode *c = d->first_child; c; c = c->next_sibling) {
+        if (is_tmp(c)) continue;
+        size_t len = plen, nl = 0;
+        while (c->name[nl]) nl++;
+        if (len + nl + 2 >= VFS_PATH_MAX) continue;    // çok uzun yol: atla
+        for (size_t i = 0; i < nl; i++) path[len + i] = c->name[i];
+        len += nl;
+        if (c->type == VFS_DIR) path[len++] = '/';
+        path[len] = '\0';
+
+        char *h = (char *)out;
+        for (int i = 0; i < 512; i++) h[i] = 0;
+        // ad 100 karakterden uzunsa bir '/' noktasından önek (155) + ad (100) diye böl
+        if (len <= 100) {
+            put_str(h, path, 100);
+        } else {
+            size_t split = len - 1;
+            while (split > 0 && (path[split] != '/' || len - split - 1 > 100)) split--;
+            if (split == 0 || split > 155) continue;
+            put_str(h + 345, path, (int)split);
+            put_str(h, path + split + 1, 100);
+        }
+        put_octal(h + 100, 8, c->type == VFS_DIR ? 0755 : 0644);
+        put_octal(h + 108, 8, 0);
+        put_octal(h + 116, 8, 0);
+        put_octal(h + 124, 12, c->type == VFS_DIR ? 0 : c->size);
+        put_octal(h + 136, 12, rtc_to_unix(&c->mtime));
+        h[156] = c->type == VFS_DIR ? '5' : '0';
+        put_str(h + 257, "ustar", 6);
+        h[263] = '0'; h[264] = '0';
+        put_str(h + 265, "anka", 32);
+        put_str(h + 297, "anka", 32);
+        for (int i = 148; i < 156; i++) h[i] = ' ';     // sağlama toplamı: alan boşlukmuş gibi topla
+        uint32_t sum = 0;
+        for (int i = 0; i < 512; i++) sum += (uint8_t)h[i];
+        put_octal(h + 148, 7, sum);
+        h[155] = ' ';
+        out += 512;
+
+        if (c->type == VFS_DIR) {
+            out = export_walk(c, path, len, out);
+        } else {
+            for (uint64_t i = 0; i < c->size; i++) out[i] = c->data[i];
+            uint64_t padded = (c->size + 511) & ~511ULL;
+            for (uint64_t i = c->size; i < padded; i++) out[i] = 0;
+            out += padded;
+        }
+    }
+    return out;
+}
+
+int vfs_export_tar(uint8_t **out, uint64_t *size) {
+    rmutex_lock(&fs_mutex);
+    uint64_t total = export_size(&root) + 1024;   // sonda iki boş blok
+    uint8_t *buf = kmalloc(total);
+    if (!buf) { rmutex_unlock(&fs_mutex); return VFS_ENOMEM; }
+    char path[VFS_PATH_MAX];
+    path[0] = '\0';
+    uint8_t *end = export_walk(&root, path, 0, buf);
+    for (int i = 0; i < 1024; i++) end[i] = 0;
+    *out = buf;
+    *size = (uint64_t)(end - buf) + 1024;
+    rmutex_unlock(&fs_mutex);
+    return VFS_OK;
 }
