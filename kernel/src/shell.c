@@ -12,6 +12,7 @@
 #include "io.h"
 #include "ai.h"
 #include "ui.h"
+#include "mm.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -185,6 +186,103 @@ static void cmd_mark(int argc, char **argv) {
     }
 }
 
+static void print_size(uint64_t bytes) {
+    if (bytes >= (1ULL << 20)) kprintf("%lu.%lu MiB", bytes >> 20, ((bytes & 0xFFFFF) * 10) >> 20);
+    else if (bytes >= 1024) kprintf("%lu KiB", bytes >> 10);
+    else kprintf("%lu B", bytes);
+}
+
+static void cmd_mem(int argc, char **argv) {
+    (void)argc; (void)argv;
+    struct pmm_stats p;
+    struct heap_stats h;
+    pmm_get_stats(&p);
+    heap_get_stats(&h);
+    console_set_color(COLOR_PROMPT); kprintf("Fiziksel bellek\n"); console_set_color(COLOR_TEXT);
+    kprintf("  kullanılabilir   "); print_size(p.usable_pages * PAGE_SIZE); kprintf("\n");
+    kprintf("  kullanımda       "); print_size(p.used_pages * PAGE_SIZE);
+    kprintf("  (%lu sayfa)\n", p.used_pages);
+    kprintf("  boş              "); print_size((p.usable_pages - p.used_pages) * PAGE_SIZE); kprintf("\n");
+    kprintf("  önyükleyicide    "); print_size(p.reclaimable_pages * PAGE_SIZE); kprintf("  (henüz geri alınmadı)\n");
+    console_set_color(COLOR_PROMPT); kprintf("Kernel heap\n"); console_set_color(COLOR_TEXT);
+    kprintf("  eşlenmiş         "); print_size(h.mapped_bytes); kprintf("\n");
+    kprintf("  kullanımda       "); print_size(h.used_bytes); kprintf("\n");
+    kprintf("  boş              "); print_size(h.free_bytes);
+    kprintf("  (%lu blok, %lu boş)\n", h.blocks, h.free_blocks);
+}
+
+static uint64_t rng_state = 0x2545F4914F6CDD1DULL;
+static uint64_t rng(void) { // xorshift64
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 7;
+    rng_state ^= rng_state << 17;
+    return rng_state;
+}
+
+static void cmd_memtest(int argc, char **argv) {
+    (void)argc; (void)argv;
+    enum { SLOTS = 64, ROUNDS = 3000 };
+    static uint8_t *ptr[SLOTS];
+    static uint32_t len[SLOTS];
+    struct heap_stats before;
+    heap_get_stats(&before);
+    rng_state ^= timer_ticks();
+    uint64_t start = timer_ticks(), allocs = 0, errors = 0;
+
+    // 1) Rastgele boyutlarda ayır/serbest bırak; her bloğa kendine özgü desen yaz ve doğrula
+    for (int r = 0; r < ROUNDS && !errors; r++) {
+        int i = (int)(rng() % SLOTS);
+        if (ptr[i]) {
+            for (uint32_t k = 0; k < len[i]; k++)
+                if (ptr[i][k] != (uint8_t)(i * 31 + k)) { errors++; break; }
+            kfree(ptr[i]);
+            ptr[i] = NULL;
+        } else {
+            len[i] = (uint32_t)(rng() % 20000) + 1;
+            ptr[i] = kmalloc(len[i]);
+            if (!ptr[i]) { errors++; break; }
+            for (uint32_t k = 0; k < len[i]; k++) ptr[i][k] = (uint8_t)(i * 31 + k);
+            allocs++;
+        }
+    }
+    for (int i = 0; i < SLOTS; i++) {
+        if (ptr[i]) {
+            for (uint32_t k = 0; k < len[i]; k++)
+                if (ptr[i][k] != (uint8_t)(i * 31 + k)) { errors++; break; }
+            kfree(ptr[i]);
+            ptr[i] = NULL;
+        }
+    }
+
+    // 2) Büyük blok: heap'i büyütmeye zorla, her sayfaya dokun
+    uint64_t big_size = 8ULL << 20;
+    uint64_t *big = kmalloc(big_size);
+    if (!big) errors++;
+    else {
+        for (uint64_t k = 0; k < big_size / 8; k += 512) big[k] = k;
+        for (uint64_t k = 0; k < big_size / 8; k += 512) if (big[k] != k) { errors++; break; }
+        kfree(big);
+    }
+
+    struct heap_stats after;
+    heap_get_stats(&after);
+    bool intact = heap_check();
+    bool leak = after.used_bytes != before.used_bytes;
+
+    kprintf("%lu ayırma, %lu ms, heap şimdi ", allocs, (timer_ticks() - start) * 1000 / TIMER_HZ);
+    print_size(after.mapped_bytes);
+    kprintf(" (%lu blok)\n", after.blocks);
+    if (!errors && intact && !leak) {
+        console_set_color(0x06D6A0); kprintf("memtest geçti"); console_set_color(COLOR_TEXT);
+        kprintf(": veri bozulması yok, sızıntı yok, boş bloklar birleşti\n");
+    } else {
+        console_set_color(COLOR_ERR);
+        kprintf("memtest BAŞARISIZ: %lu hata, bütünlük=%s, sızıntı=%s\n", errors,
+                intact ? "tamam" : "BOZUK", leak ? "VAR" : "yok");
+        console_set_color(COLOR_TEXT);
+    }
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     kprintf("Yeniden başlatılıyor...\n");
@@ -215,6 +313,8 @@ static const struct command commands[] = {
     { "layout",  "klavye düzeni: layout [tr|us]",      cmd_layout },
     { "history", "komut geçmişi (yukarı/aşağı ok)",    cmd_history },
     { "mark",    "Mark (ANKA) ile konuş: mark [soru]",  cmd_mark },
+    { "mem",     "bellek kullanımı",                   cmd_mem },
+    { "memtest", "kmalloc/kfree stres testi",          cmd_memtest },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
     { "reboot",  "bilgisayarı yeniden başlatır",       cmd_reboot },

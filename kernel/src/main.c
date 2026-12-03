@@ -16,6 +16,7 @@
 #include "shell.h"
 #include "ai.h"
 #include "ui.h"
+#include "mm.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -26,6 +27,18 @@ static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_framebuffer_request framebuffer_request = {
     .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+    .revision = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_hhdm_request hhdm_request = {
+    .id = LIMINE_HHDM_REQUEST_ID,
     .revision = 0,
 };
 
@@ -89,6 +102,29 @@ void kmain(void) {
     idt_init();
     __asm__ volatile ("int3"); // öz-test: yakalanıp buraya dönebilmeli
     klog_ok("IDT yüklendi, int3 öz-testi geçti");
+
+    if (memmap_request.response == NULL || hhdm_request.response == NULL) {
+        klog_err("Limine bellek haritası / HHDM vermedi");
+        hcf();
+    }
+    pmm_init(memmap_request.response, hhdm_request.response->offset);
+    vmm_init();
+    heap_init();
+    struct pmm_stats ps;
+    pmm_get_stats(&ps);
+    klog_ok("Bellek: %lu MiB kullanılabilir, %lu MiB boş, HHDM %p",
+            ps.usable_pages * PAGE_SIZE >> 20, (ps.usable_pages - ps.used_pages) * PAGE_SIZE >> 20,
+            (void *)hhdm_request.response->offset);
+    {   // heap öz-testi
+        uint64_t *a = kmalloc(64), *b = kmalloc(100000);
+        bool ok = a && b && vmm_translate((uint64_t)b) != 0;
+        if (ok) { a[0] = 0xA5A5; b[12499] = 0x5A5A; ok = a[0] == 0xA5A5 && b[12499] == 0x5A5A; }
+        kfree(a);
+        kfree(b);
+        ok = ok && heap_check();
+        if (ok) klog_ok("Kernel heap hazır (kmalloc/kfree öz-testi geçti)");
+        else klog_err("Kernel heap öz-testi başarısız");
+    }
 
     pic_init();
     klog_ok("PIC yeniden eşlendi (IRQ 0-15 -> vektör 32-47)");

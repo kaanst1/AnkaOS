@@ -61,6 +61,9 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/ui.c` | Masaüstü, üst çubuk + saat, pencere çizimi ve sürükleme |
 | `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
 | `kernel/src/rtc.c` | CMOS gerçek zamanlı saat |
+| `kernel/src/pmm.c` | Fiziksel bellek: Limine bellek haritası + bitmap, 4 KiB sayfalar |
+| `kernel/src/vmm.c` | Sanal bellek: 4 seviyeli sayfa tabloları, map/unmap/translate |
+| `kernel/src/heap.c` | Kernel heap: `kmalloc`/`kfree`/`krealloc`, blok birleştirme, bozulma kontrolü |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -74,7 +77,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Terminalden Mark (ANKA) yapay zekasıyla konuşma (seri port köprüsü)
 - [x] PS/2 fare + imleç, sürüklenebilir terminal penceresi, üst çubukta saat (RTC)
 - [x] Mark cevaplarında kelime kaydırma
-- [ ] Fiziksel/sanal bellek yönetimi, heap
+- [x] Fiziksel/sanal bellek yönetimi, kernel heap (`mem`, `memtest` komutları)
 - [ ] Gerçek pencere yöneticisi (birden fazla pencere, odak, kapatma)
 - [ ] Zamanlayıcı + multitasking
 - [ ] Dosya sistemi, user space, shell
