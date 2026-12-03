@@ -3,6 +3,8 @@
 #include <limine.h>
 #include "io.h"
 #include "serial.h"
+#include "gdt.h"
+#include "idt.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -83,11 +85,40 @@ static void draw_window(uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
     fill_rect(x + 42, y + 9, 10, 10, 0x06D6A0);       // büyüt
 }
 
+// Kernel panic'te ekranın üstüne kırmızı bir şerit çeker (asıl detaylar seri portta).
+void panic_screen(void) {
+    if (fb == NULL) return;
+    fill_rect(0, 0, fb->width, 48, 0xC1121F);
+    fill_rect(0, 48, fb->width, 4, 0x780000);
+}
+
+static void trigger_test_exception(void) {
+#if defined(ANKA_TEST_pf)
+    serial_write("AnkaOS: TEST page fault tetikleniyor\n");
+    *(volatile uint64_t *)0xdeadbeef000ULL = 42;
+#elif defined(ANKA_TEST_gp)
+    serial_write("AnkaOS: TEST general protection tetikleniyor\n");
+    __asm__ volatile ("movw $0x1234, %%ax; movw %%ax, %%ds" : : : "rax");
+#elif defined(ANKA_TEST_de)
+    serial_write("AnkaOS: TEST sifira bolme tetikleniyor\n");
+    // C'deki 1/x'i GCC bölme komutu olmadan hesaplayabiliyor; doğrudan "div" kullanıyoruz.
+    __asm__ volatile ("xorl %%ecx, %%ecx; movl $1, %%eax; xorl %%edx, %%edx; divl %%ecx"
+                      : : : "rax", "rcx", "rdx");
+#endif
+}
+
 // ---- Giriş noktası -----------------------------------------------------------
 
 void kmain(void) {
     serial_init();
     serial_write("AnkaOS: kernel basladi\n");
+
+    gdt_init();
+    idt_init();
+
+    // Öz-test: int3 yakalanıp geri dönülebiliyorsa IDT + iretq yolu çalışıyor demektir.
+    __asm__ volatile ("int3");
+    serial_write("AnkaOS: int3 testinden geri donuldu, IDT calisiyor\n");
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
         serial_write("AnkaOS: Limine base revision desteklenmiyor\n");
@@ -124,6 +155,10 @@ void kmain(void) {
     uint64_t text_w = 6 * 6 * scale - scale;
     draw_text("ANKAOS", x + (w - text_w) / 2, y + 28 + (h - 28 - 7 * scale) / 2, scale, 0xE85D04);
 
-    serial_write("AnkaOS: masaustu cizildi, bekleniyor\n");
+    serial_write("AnkaOS: masaustu cizildi\n");
+
+    trigger_test_exception();
+
+    serial_write("AnkaOS: bekleniyor\n");
     hcf();
 }

@@ -37,3 +37,14 @@ void serial_write_dec(uint64_t n) {
     }
     serial_write(&buf[i]);
 }
+
+void serial_write_hex(uint64_t n) {
+    static const char digits[] = "0123456789abcdef";
+    char buf[19];
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (int i = 0; i < 16; i++)
+        buf[2 + i] = digits[(n >> (60 - 4 * i)) & 0xF];
+    buf[18] = '\0';
+    serial_write(buf);
+}

@@ -17,10 +17,15 @@ CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
           -mcmodel=kernel -Ivendor/include -Ikernel/include
 
-LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T kernel/linker.ld
+LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T kernel/linker.ld
 
-SRCS := $(shell find kernel/src -name '*.c')
-OBJS := $(patsubst kernel/src/%.c,build/%.o,$(SRCS))
+# Test için kasıtlı exception: make clean run TEST=pf  (pf = page fault, gp = general protection, de = sıfıra bölme)
+ifneq ($(TEST),)
+CFLAGS += -DANKA_TEST_$(TEST)
+endif
+
+SRCS := $(shell find kernel/src -name '*.c' -o -name '*.S')
+OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
 
 .PHONY: all run run-headless clean distclean
 
@@ -39,7 +44,11 @@ vendor/include/limine.h:
 	cp vendor/limine-protocol/include/limine.h vendor/include/limine.h
 
 # --- Kernel ---
-build/%.o: kernel/src/%.c vendor/include/limine.h
+build/%.c.o: kernel/src/%.c vendor/include/limine.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/%.S.o: kernel/src/%.S
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
