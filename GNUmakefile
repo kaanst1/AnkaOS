@@ -1,0 +1,75 @@
+# AnkaOS build sistemi
+#   make        -> ISO üretir (anka.iso)
+#   make run    -> QEMU'da çalıştırır (seri çıktı terminale düşer)
+#   make clean  -> derleme çıktılarını siler
+
+CC      := x86_64-elf-gcc
+LD      := x86_64-elf-ld
+QEMU    := qemu-system-x86_64
+ISO     := anka.iso
+KERNEL  := build/kernel.elf
+
+LIMINE_BRANCH := v11.x-binary
+
+CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
+          -ffreestanding -fno-stack-protector -fno-stack-check \
+          -fno-PIC -fno-lto -m64 -march=x86-64 -mabi=sysv \
+          -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
+          -mcmodel=kernel -Ivendor/include -Ikernel/include
+
+LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T kernel/linker.ld
+
+SRCS := $(shell find kernel/src -name '*.c')
+OBJS := $(patsubst kernel/src/%.c,build/%.o,$(SRCS))
+
+.PHONY: all run run-headless clean distclean
+
+all: $(ISO)
+
+# --- Bağımlılıklar (ilk derlemede otomatik indirilir) ---
+vendor/limine/limine:
+	rm -rf vendor/limine
+	git clone --depth=1 -b $(LIMINE_BRANCH) https://github.com/limine-bootloader/limine.git vendor/limine
+	$(MAKE) -C vendor/limine
+
+vendor/include/limine.h:
+	mkdir -p vendor/include
+	rm -rf vendor/limine-protocol
+	git clone --depth=1 https://github.com/limine-bootloader/limine-protocol.git vendor/limine-protocol
+	cp vendor/limine-protocol/include/limine.h vendor/include/limine.h
+
+# --- Kernel ---
+build/%.o: kernel/src/%.c vendor/include/limine.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL): $(OBJS) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(OBJS) -o $@
+
+# --- Bootable ISO (BIOS + UEFI) ---
+$(ISO): $(KERNEL) limine.conf vendor/limine/limine
+	rm -rf build/iso_root
+	mkdir -p build/iso_root/boot/limine build/iso_root/EFI/BOOT
+	cp $(KERNEL) build/iso_root/boot/kernel
+	cp limine.conf vendor/limine/limine-bios.sys vendor/limine/limine-bios-cd.bin \
+	   vendor/limine/limine-uefi-cd.bin build/iso_root/boot/limine/
+	cp vendor/limine/BOOTX64.EFI vendor/limine/BOOTIA32.EFI build/iso_root/EFI/BOOT/
+	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \
+		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
+		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
+		-efi-boot-part --efi-boot-image --protective-msdos-label \
+		build/iso_root -o $(ISO) 2>/dev/null
+	./vendor/limine/limine bios-install $(ISO)
+
+run: $(ISO)
+	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio
+
+# Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
+run-headless: $(ISO)
+	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio -display none
+
+clean:
+	rm -rf build $(ISO)
+
+distclean: clean
+	rm -rf vendor
