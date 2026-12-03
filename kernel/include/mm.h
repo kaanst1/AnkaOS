@@ -28,11 +28,15 @@ static inline void *phys_to_virt(uint64_t phys) { return (void *)(phys + hhdm_of
 #define PTE_PRESENT  (1ULL << 0)
 #define PTE_WRITABLE (1ULL << 1)
 #define PTE_USER     (1ULL << 2)
+#define PTE_PWT      (1ULL << 3)
+#define PTE_PCD      (1ULL << 4)   // önbelleği kapat (MMIO için)
 
 void vmm_init(void);
 bool vmm_map(uint64_t virt, uint64_t phys, uint64_t flags);
 uint64_t vmm_unmap(uint64_t virt);           // eşlenmiş fiziksel adresi döner (yoksa 0)
 uint64_t vmm_translate(uint64_t virt);       // sanal -> fiziksel (eşlenmemişse 0)
+// Donanım register alanını (MMIO) önbelleksiz eşler, sanal adresini döner (başarısızsa NULL)
+volatile void *vmm_map_mmio(uint64_t phys, uint64_t size);
 
 // ---- Kernel heap ----
 void heap_init(void);

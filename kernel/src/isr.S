@@ -27,9 +27,11 @@ isr\n:
 .endr
 
 /* Geri kalanı: diğer exception'lar + ileride donanım kesmeleri (IRQ 0-15 -> 32-47) */
-.irp n, 0,1,2,3,4,5,6,7,9,15,16,18,19,20,22,23,24,25,26,27,28,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47
+.irp n, 0,1,2,3,4,5,6,7,9,15,16,18,19,20,22,23,24,25,26,27,28,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,255
     ISR_NOERR \n
 .endr
+
+.global isr255   /* APIC sahte kesme vektörü */
 
 isr_common:
     cld

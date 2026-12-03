@@ -2,6 +2,7 @@
 #include "timer.h"
 #include "irq.h"
 #include "io.h"
+#include "sched.h"
 
 #define PIT_BASE_HZ 1193182
 #define PIT_CH0     0x40
@@ -12,6 +13,7 @@ static volatile uint64_t ticks;
 static void timer_irq(struct interrupt_frame *frame) {
     (void)frame;
     ticks++;
+    sched_tick();   // zaman dilimi dolduysa başka göreve geç
 }
 
 void timer_init(void) {
@@ -24,7 +26,4 @@ void timer_init(void) {
 
 uint64_t timer_ticks(void) { return ticks; }
 
-void timer_sleep_ms(uint64_t ms) {
-    uint64_t end = ticks + ms * TIMER_HZ / 1000;
-    while (ticks < end) cpu_idle();
-}
+void timer_sleep_ms(uint64_t ms) { task_sleep_ms(ms); }

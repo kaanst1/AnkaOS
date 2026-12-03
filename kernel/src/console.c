@@ -4,6 +4,7 @@
 #include "console.h"
 #include "gfx.h"
 #include "font.h"
+#include "sched.h"
 
 #define MAX_COLS 240
 #define MAX_ROWS 100
@@ -79,12 +80,18 @@ static void cursor_paint(void) {
     cursor_drawn = true;
 }
 
-void console_set_cursor(bool visible) {
+static void console_set_cursor_unlocked(bool visible) {
     if (!ready) return;
     cursor_erase();
     cursor_visible = visible;
     cursor_paint();
     flush();
+}
+
+void console_set_cursor(bool visible) {
+    gui_lock();
+    console_set_cursor_unlocked(visible);
+    gui_unlock();
 }
 
 // ---- yerleşim -----------------------------------------------------------------
@@ -99,7 +106,7 @@ static void layout(struct surface *s) {
     if (rows < 1) rows = 1;
 }
 
-void console_clear(void) {
+static void console_clear_unlocked(void) {
     for (int y = 0; y < MAX_ROWS; y++)
         for (int x = 0; x < MAX_COLS; x++)
             cells[y][x] = (struct cell){ ' ', fg_color };
@@ -108,6 +115,12 @@ void console_clear(void) {
     redraw_all();
     cursor_paint();
     flush();
+}
+
+void console_clear(void) {
+    gui_lock();
+    console_clear_unlocked();
+    gui_unlock();
 }
 
 static void putc_raw(uint32_t cp);
@@ -142,7 +155,7 @@ void console_init(struct surface *s, uint32_t fg, uint32_t bg, console_dirty_fn 
 
 bool console_ready(void) { return ready; }
 
-void console_resize(struct surface *s) {
+static void console_resize_unlocked(struct surface *s) {
     layout(s);
     // İmleç artık ekran dışında kaldıysa içeriği yukarı kaydır, son satırlar görünsün
     if (cur_y >= rows) {
@@ -156,6 +169,12 @@ void console_resize(struct surface *s) {
     redraw_all();
     cursor_paint();
     flush();
+}
+
+void console_resize(struct surface *s) {
+    gui_lock();
+    console_resize_unlocked(s);
+    gui_unlock();
 }
 
 void console_set_color(uint32_t fg) {
@@ -242,7 +261,7 @@ static void putc_raw(uint32_t cp) {
     cur_x++;
 }
 
-void console_putc(uint32_t cp) {
+static void console_putc_unlocked(uint32_t cp) {
     if (!ready) {
         if (cp < 0x80) { uint8_t c = (uint8_t)cp; early_append(&c, 1); }
         return;
@@ -253,7 +272,13 @@ void console_putc(uint32_t cp) {
     flush();
 }
 
-void console_write(const char *s) {
+void console_putc(uint32_t cp) {
+    gui_lock();
+    console_putc_unlocked(cp);
+    gui_unlock();
+}
+
+static void console_write_unlocked(const char *s) {
     if (!ready) {
         size_t n = 0;
         while (s[n]) n++;
@@ -264,4 +289,10 @@ void console_write(const char *s) {
     while (*s) putc_raw(utf8_next(&s));
     cursor_paint();
     flush();
+}
+
+void console_write(const char *s) {
+    gui_lock();
+    console_write_unlocked(s);
+    gui_unlock();
 }

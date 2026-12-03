@@ -17,6 +17,7 @@
 #include "ai.h"
 #include "ui.h"
 #include "mm.h"
+#include "sched.h"
 
 // ---- Limine istekleri --------------------------------------------------------
 // Bootloader bu yapıları kernel imajında bulur ve "response" alanlarını doldurur.
@@ -39,6 +40,12 @@ static volatile struct limine_memmap_request memmap_request = {
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_hhdm_request hhdm_request = {
     .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST_ID,
     .revision = 0,
 };
 
@@ -129,18 +136,29 @@ void kmain(void) {
     if (ui_init()) klog_ok("Pencere yöneticisi hazır (compositor, %ux%u)", gfx_width(), gfx_height());
     else klog_err("Pencere yöneticisi başlatılamadı (bellek yetersiz?)");
 
-    pic_init();
-    klog_ok("PIC yeniden eşlendi (IRQ 0-15 -> vektör 32-47)");
+    void *rsdp = rsdp_request.response ? rsdp_request.response->address : NULL;
+    if (irq_init(rsdp)) {
+        struct irq_info ii;
+        irq_info(&ii);
+        klog_ok("APIC: Local APIC @ %p, %d I/O APIC, %d CPU (timer -> GSI %u)",
+                (void *)ii.lapic_phys, ii.ioapic_count, ii.cpu_count, ii.timer_gsi);
+    } else {
+        klog_warn("ACPI/APIC bulunamadı, eski PIC kullanılıyor");
+    }
 
     timer_init();
     keyboard_init();
     bool mouse = ui_mouse_init();
+    sched_init();      // bu akış (shell) ilk görev olur
     irq_enable();
     timer_sleep_ms(10); // timer gerçekten tıklıyor mu?
     klog_ok("PIT timer: %u Hz, %lu tick sayıldı", TIMER_HZ, timer_ticks());
     klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
     if (mouse) klog_ok("PS/2 fare hazır (pencereleri sürükle, üst çubuktan uygulama aç)");
     else klog_warn("PS/2 fare bulunamadı");
+
+    task_create("ui", ui_task, NULL, false);
+    klog_ok("Zamanlayıcı: kesintili round-robin, %d ms dilim (görevler: ps)", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
 
     ai_init();
     if (ai_available()) klog_ok("Mark AI köprüsü bağlı (COM2)");

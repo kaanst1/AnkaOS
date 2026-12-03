@@ -91,3 +91,18 @@ uint64_t vmm_translate(uint64_t virt) {
     if (!(e & PTE_PRESENT)) return 0;
     return (e & PTE_ADDR_MASK) + (virt & 0xFFF);
 }
+
+// MMIO eşlemeleri için ayrılmış sanal bölge
+#define MMIO_BASE 0xFFFFB00000000000ULL
+static uint64_t mmio_next = MMIO_BASE;
+
+volatile void *vmm_map_mmio(uint64_t phys, uint64_t size) {
+    uint64_t start = phys & ~(PAGE_SIZE - 1);
+    uint64_t pages = (phys + size - start + PAGE_SIZE - 1) / PAGE_SIZE;
+    uint64_t virt = mmio_next;
+    for (uint64_t i = 0; i < pages; i++)
+        if (!vmm_map(virt + i * PAGE_SIZE, start + i * PAGE_SIZE, PTE_WRITABLE | PTE_PCD | PTE_PWT))
+            return NULL;
+    mmio_next += pages * PAGE_SIZE;
+    return (volatile void *)(virt + (phys - start));
+}

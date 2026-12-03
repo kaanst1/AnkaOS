@@ -8,6 +8,7 @@
 #include "console.h"
 #include "kprintf.h"
 #include "irq.h"
+#include "sched.h"
 
 #define IDT_STUBS 48
 
@@ -28,6 +29,7 @@ struct idtr {
 
 static struct idt_entry idt[256];
 extern const uint64_t isr_stub_table[IDT_STUBS];
+extern void isr255(void);
 
 void panic_screen(void); // main.c
 
@@ -58,6 +60,7 @@ void idt_init(void) {
     for (int i = 0; i < IDT_STUBS; i++)
         idt_set((uint8_t)i, isr_stub_table[i], 0);
     idt_set(8, isr_stub_table[8], IST_DOUBLE_FAULT);
+    idt_set(IRQ_SPURIOUS_VECTOR, (uint64_t)isr255, 0);
 
     struct idtr idtr = { .limit = sizeof(idt) - 1, .base = (uint64_t)idt };
     __asm__ volatile ("lidt %0" : : "m"(idtr) : "memory");
@@ -75,6 +78,7 @@ void isr_handler(struct interrupt_frame *f) {
         return;
     }
 
+    gui_lock_panic_bypass();   // başka görev kilidi tutuyor olabilir: panikte kilit bekleme
     console_set_cursor(false);
     console_set_color(0xEF476F);
     kprintf("\n*** EXCEPTION %lu: %s ***\n", f->vector, exception_names[f->vector]);

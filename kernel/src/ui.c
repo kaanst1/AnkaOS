@@ -11,6 +11,8 @@
 #include "timer.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "sched.h"
+#include "irq.h"
 
 #define COLOR_SKY_TOP    0x1B1F3B
 #define COLOR_SKY_BOTTOM 0xE85D04
@@ -138,6 +140,17 @@ static void sysmon_paint(void) {
     else ksnprintf(buf, sizeof buf, "yok");
     sysmon_row(s, 124, "Fare", buf, mouse_ok ? COLOR_GREEN : COLOR_DIM);
 
+    struct task_info tasks[16];
+    int nt = sched_list(tasks, 16);
+    ksnprintf(buf, sizeof buf, "%d (%lu geçiş)", nt, sched_switch_count());
+    sysmon_row(s, 148, "Görev", buf, UI_COLOR_TEXT);
+
+    struct irq_info ii;
+    irq_info(&ii);
+    if (ii.apic) ksnprintf(buf, sizeof buf, "APIC (%d CPU)", ii.cpu_count);
+    else ksnprintf(buf, sizeof buf, "PIC (eski)");
+    sysmon_row(s, 172, "Kesmeler", buf, ii.apic ? COLOR_GREEN : COLOR_DIM);
+
     wm_invalidate_client(sys_win, 0, 0, s->w, s->h);
 }
 
@@ -183,7 +196,7 @@ static struct window *open_app(enum app a) {
         return term_win;
     case APP_SISTEM:
         if (!sys_win) {
-            sys_win = wm_create("Sistem", sw - 340 - 30, WM_TOPBAR_H + 30, 340, 150, 0);
+            sys_win = wm_create("Sistem", sw - 340 - 30, WM_TOPBAR_H + 30, 340, 200, 0);
             if (!sys_win) return NULL;
             sys_win->on_close = sysmon_close;
             sysmon_paint();
@@ -220,15 +233,18 @@ bool ui_open(const char *name) {
         const char *p = name, *q = names[a];
         while (*p && *p == *q) { p++; q++; }
         if (*p || *q) continue;
+        gui_lock();
         struct window *w = open_app((enum app)a);
         if (w) wm_show(w);
         wm_flush();
+        gui_unlock();
         return w != NULL;
     }
     return false;
 }
 
 void ui_list_windows(void) {
+    gui_lock();
     for (int a = 0; a < APP_COUNT; a++) {
         struct window *w = app_window((enum app)a);
         if (!w) continue;
@@ -236,6 +252,7 @@ void ui_list_windows(void) {
                 !w->visible ? "küçültülmüş" : wm_is_focused(w) ? "önde" : "açık",
                 w->maximized ? ", tam ekran" : "");
     }
+    gui_unlock();
 }
 
 // ---- genel -------------------------------------------------------------------
@@ -270,6 +287,7 @@ bool ui_mouse_init(void) {
 }
 
 void ui_poll(void) {
+    gui_lock();
     struct mouse_state m;
     if (mouse_ok && mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
 
@@ -283,6 +301,101 @@ void ui_poll(void) {
         sysmon_paint();
     }
     wm_flush();
+    gui_unlock();
+}
+
+// UI görevi: fare, saat ve canlı pencereler shell ne yaparsa yapsın akmaya devam eder
+void ui_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        ui_poll();
+        task_sleep_ms(10);
+    }
+}
+
+// ---- Demo: her biri kendi görevinde çalışan sayaç pencereleri -----------------
+
+struct demo {
+    struct window *win;
+    bool busy;              // true: hiç uyumayan, CPU'yu sonuna kadar kullanan görev
+    volatile bool stop;
+    uint64_t count;
+};
+
+static int demo_serial;
+
+static void demo_close(struct window *w) {
+    ((struct demo *)w->data)->stop = true;   // pencereyi görevin kendisi kapatır
+}
+
+static void demo_paint(struct demo *d, uint64_t frame) {
+    struct surface *s = d->win->client;
+    struct task *t = task_current();
+    char buf[64];
+    surf_fill(s, 0, 0, s->w, s->h, COLOR_TERM_BG);
+    ksnprintf(buf, sizeof buf, "Sayaç  %lu", d->count);
+    surf_text(s, 14, 12, buf, UI_COLOR_TEXT, GFX_TRANSPARENT);
+    ksnprintf(buf, sizeof buf, "Görev  #%lu, %s", t->id, d->busy ? "yoğun (hiç uyumaz)" : "sakin (30 ms uyur)");
+    surf_text(s, 14, 34, buf, COLOR_DIM, GFX_TRANSPARENT);
+    ksnprintf(buf, sizeof buf, "CPU    %lu ms", t->cpu_ticks * 1000 / TIMER_HZ);
+    surf_text(s, 14, 56, buf, COLOR_DIM, GFX_TRANSPARENT);
+    // Kayan çubuk: görev çalıştıkça ilerler
+    int64_t track = s->w - 28, pos = (int64_t)((frame * 6) % (uint64_t)(track - 40));
+    surf_fill(s, 14, 82, track, 6, 0x2B2D42);
+    surf_fill(s, 14 + pos, 82, 40, 6, d->busy ? 0xEF476F : COLOR_BLUE);
+    wm_invalidate_client(d->win, 0, 0, s->w, s->h);
+    wm_flush();
+}
+
+static void demo_task(void *arg) {
+    struct demo *d = arg;
+    uint64_t frame = 0, next_draw = 0;
+    while (!d->stop && !task_current()->kill_requested) {
+        if (d->busy) {
+            d->count++;                       // hiç uyumaz: sadece kesintili zamanlayıcı durdurabilir
+        } else {
+            d->count++;
+            task_sleep_ms(30);
+        }
+        if (timer_ticks() >= next_draw) {     // ekranı en fazla 20 kez/sn güncelle
+            next_draw = timer_ticks() + TIMER_HZ / 20;
+            gui_lock();
+            demo_paint(d, frame++);
+            gui_unlock();
+        }
+    }
+    gui_lock();
+    wm_destroy(d->win);
+    wm_flush();
+    gui_unlock();
+    kfree(d);
+}
+
+uint64_t ui_spawn_demo(bool busy) {
+    struct demo *d = kzalloc(sizeof *d);
+    if (!d) return 0;
+    d->busy = busy;
+    int n = demo_serial++;
+    char title[32];
+    ksnprintf(title, sizeof title, "Demo %d", n + 1);
+    gui_lock();
+    d->win = wm_create(title, 70 + (n % 8) * 36, 70 + (n % 8) * 36, 300, 100, 0);
+    if (d->win) {
+        d->win->data = d;
+        d->win->on_close = demo_close;
+        wm_flush();
+    }
+    gui_unlock();
+    if (!d->win) { kfree(d); return 0; }
+    struct task *t = task_create(busy ? "demo-yogun" : "demo-sakin", demo_task, d, true);
+    if (!t) {
+        gui_lock();
+        wm_destroy(d->win);
+        gui_unlock();
+        kfree(d);
+        return 0;
+    }
+    return t->id;
 }
 
 // Kernel panic'te üst çubuğu kırmızıya boyar (ayrıntılar terminalde ve seri portta).

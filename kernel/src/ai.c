@@ -108,7 +108,6 @@ void ai_ask(const char *question) {
                 cancelled = true;
                 break;
             }
-            ui_poll();
             cpu_idle();
             continue;
         }

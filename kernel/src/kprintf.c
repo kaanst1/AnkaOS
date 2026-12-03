@@ -3,6 +3,7 @@
 #include "kprintf.h"
 #include "serial.h"
 #include "console.h"
+#include "sched.h"
 
 #define COLOR_OK    0x06D6A0
 #define COLOR_WARN  0xFFD166
@@ -124,7 +125,9 @@ static void write_both(const char *s) {
 static int vkprintf(const char *fmt, va_list ap) {
     char buf[512];
     int r = kvsnprintf(buf, sizeof buf, fmt, ap);
+    gui_lock();
     write_both(buf);
+    gui_unlock();
     return r;
 }
 
@@ -137,6 +140,7 @@ int kprintf(const char *fmt, ...) {
 }
 
 static void vklog(uint32_t color, const char *tag, const char *fmt, va_list ap) {
+    gui_lock();   // önek + mesaj + renk tek parça kalsın
     uint32_t old = console_get_color();
     console_set_color(color);
     write_both(tag);
@@ -144,6 +148,7 @@ static void vklog(uint32_t color, const char *tag, const char *fmt, va_list ap) 
     write_both(" ");
     vkprintf(fmt, ap);
     write_both("\n");
+    gui_unlock();
 }
 
 void klog_ok(const char *fmt, ...) {

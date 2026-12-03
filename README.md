@@ -24,6 +24,10 @@ düğmesine tekrar basınca küçülür. Pencereler başlık çubuğundan sürü
 düğmeler: kırmızı kapat, sarı küçült, yeşil tam ekran (terminal). Terminalden de açılabilir: `open sistem`,
 `windows` açık pencereleri listeler. Üst çubukta saat Mac'in yerel saatini gösterir.
 
+**Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
+pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
+`ps` görevleri ve CPU kullanımını gösterir, `kill <id>` bir görevi durdurur.
+
 **Fare:** QEMU penceresine tıklayınca fare AnkaOS'a geçer (macOS'ta geri almak için Ctrl+Option+G).
 
 ## Mark ile konuşmak (AI)
@@ -57,7 +61,9 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/serial.c` | COM1 seri port logu |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
-| `kernel/src/irq.c` | 8259 PIC (IRQ 0-15 -> vektör 32-47), IRQ yönlendirme |
+| `kernel/src/acpi.c` | ACPI: RSDP -> XSDT -> MADT (Local APIC, I/O APIC, IRQ yönlendirme istisnaları) |
+| `kernel/src/irq.c` | Local APIC + I/O APIC (yoksa 8259 PIC), IRQ yönlendirme ve EOI |
+| `kernel/src/sched.c`, `switch.S` | Kesintili round-robin zamanlayıcı, kernel görevleri, bağlam değiştirme, GUI kilidi |
 | `kernel/src/timer.c` | PIT timer, 1000 Hz, `timer_sleep_ms` |
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
 | `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
@@ -84,7 +90,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Mark cevaplarında kelime kaydırma
 - [x] Fiziksel/sanal bellek yönetimi, kernel heap (`mem`, `memtest` komutları)
 - [x] Pencere yöneticisi + compositor: çoklu pencere, odak, sürükleme, kapat/küçült/tam ekran, görev çubuğu
-- [ ] Zamanlayıcı + multitasking
+- [x] APIC + I/O APIC (ACPI MADT), kesintili multitasking (`ps`, `demo`, `kill`)
 - [ ] Dosya sistemi, user space, shell
 
 ## Lisanslar

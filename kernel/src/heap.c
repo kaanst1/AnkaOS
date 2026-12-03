@@ -10,6 +10,7 @@
 // Her başlıkta sihirli sayı var: bozulma ve çift kfree yakalanır.
 #include "mm.h"
 #include "kprintf.h"
+#include "irq.h"
 
 #define HEAP_BASE  0xFFFFA00000000000ULL   // HHDM ve kernel'den uzak, ayrı bir PML4 girişi
 #define HEAP_MAX   (1ULL << 30)            // en fazla 1 GiB
@@ -76,6 +77,8 @@ static bool grow(uint64_t bytes) {
     return true;
 }
 
+static bool heap_check_locked(void);
+
 void heap_init(void) {
     grow(16 * PAGE_SIZE); // 64 KiB ile başla
 }
@@ -92,7 +95,17 @@ static void split(struct block *b, uint64_t size) {
     else last_block = rest;
 }
 
+static void *kmalloc_locked(size_t size);
+
+// Görevler arası güvenlik: heap işlemleri kısa, kesmeleri kapatarak atomik yapıyoruz
 void *kmalloc(size_t size) {
+    uint64_t f = irq_save();
+    void *p = kmalloc_locked(size);
+    irq_restore(f);
+    return p;
+}
+
+static void *kmalloc_locked(size_t size) {
     if (size == 0) size = 1;
     uint64_t need = (size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
 
@@ -126,7 +139,15 @@ static void merge_with_next(struct block *b) {
     else last_block = b;
 }
 
+static void kfree_locked(void *ptr);
+
 void kfree(void *ptr) {
+    uint64_t f = irq_save();
+    kfree_locked(ptr);
+    irq_restore(f);
+}
+
+static void kfree_locked(void *ptr) {
     if (!ptr) return;
     struct block *b = (struct block *)ptr - 1;
     if ((uint64_t)b < HEAP_BASE || (uint64_t)b >= heap_end) {
@@ -155,15 +176,24 @@ void *krealloc(void *ptr, size_t size) {
 }
 
 void heap_get_stats(struct heap_stats *out) {
+    uint64_t f = irq_save();
     *out = (struct heap_stats){ .mapped_bytes = heap_end - HEAP_BASE };
     for (struct block *b = first_block(); b; b = next_of(b)) {
         out->blocks++;
         if (is_free(b)) { out->free_bytes += b->size; out->free_blocks++; }
         else out->used_bytes += b->size;
     }
+    irq_restore(f);
 }
 
 bool heap_check(void) {
+    uint64_t f = irq_save();
+    bool ok = heap_check_locked();
+    irq_restore(f);
+    return ok;
+}
+
+static bool heap_check_locked(void) {
     struct block *prev = NULL;
     for (struct block *b = first_block(); b; b = next_of(b)) {
         if (b->magic != MAGIC_FREE && b->magic != MAGIC_USED) { corrupted(b, "check"); return false; }

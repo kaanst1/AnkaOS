@@ -5,6 +5,7 @@
 #include <limine.h>
 #include "mm.h"
 #include "kprintf.h"
+#include "irq.h"
 
 static uint8_t *bitmap;
 static uint64_t bitmap_pages;       // bitmap'in kapsadığı sayfa sayısı
@@ -71,7 +72,16 @@ void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_off) {
     if (!bit_test(0)) { bit_set(0); used_pages++; }
 }
 
+static uint64_t pmm_alloc_locked(void);
+
 uint64_t pmm_alloc(void) {
+    uint64_t f = irq_save();
+    uint64_t p = pmm_alloc_locked();
+    irq_restore(f);
+    return p;
+}
+
+static uint64_t pmm_alloc_locked(void) {
     for (uint64_t n = 0; n < bitmap_pages; n++) {
         uint64_t p = (next_hint + n) % bitmap_pages;
         if (bitmap[p / 8] == 0xFF) { // bu bayttaki 8 sayfa da dolu: hızlıca atla
@@ -89,14 +99,17 @@ uint64_t pmm_alloc(void) {
 }
 
 void pmm_free(uint64_t phys) {
+    uint64_t f = irq_save();
     uint64_t p = phys / PAGE_SIZE;
     if (phys % PAGE_SIZE || p >= bitmap_pages || !bit_test(p)) {
+        irq_restore(f);
         klog_warn("PMM: geçersiz/çift serbest bırakma: %p", (void *)phys);
         return;
     }
     bit_clear(p);
     used_pages--;
     if (p < next_hint) next_hint = p;
+    irq_restore(f);
 }
 
 void pmm_get_stats(struct pmm_stats *out) {

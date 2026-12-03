@@ -14,6 +14,7 @@
 #include "ui.h"
 #include "mm.h"
 #include "mouse.h"
+#include "sched.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -298,6 +299,40 @@ static void cmd_windows(int argc, char **argv) {
     kprintf("  fare: %lu bayt, %lu paket, %lu atılan bayt\n", seen, packets, dropped);
 }
 
+static void cmd_ps(int argc, char **argv) {
+    (void)argc; (void)argv;
+    static const char *states[] = { "hazır", "çalışıyor", "uyuyor", "bitti" };
+    struct task_info t[32];
+    int n = sched_list(t, 32);
+    uint64_t now = timer_ticks();
+    console_set_color(COLOR_DIM);
+    kprintf("  %-4s %-12s %-10s %10s %6s\n", "ID", "AD", "DURUM", "CPU (ms)", "CPU %");
+    console_set_color(COLOR_TEXT);
+    for (int i = 0; i < n; i++) {
+        uint64_t life = now - t[i].created_tick;
+        uint64_t pct = life ? t[i].cpu_ticks * 100 / life : 0;
+        kprintf("  %-4lu %-12s %-10s %10lu %5lu%%\n", t[i].id, t[i].name, states[t[i].state],
+                t[i].cpu_ticks * 1000 / TIMER_HZ, pct);
+    }
+    kprintf("  %d görev, %lu bağlam değişimi\n", n, sched_switch_count());
+}
+
+static void cmd_demo(int argc, char **argv) {
+    bool busy = argc >= 2 && (streq(argv[1], "yogun") || streq(argv[1], "yoğun"));
+    uint64_t id = ui_spawn_demo(busy);
+    if (id) kprintf("Demo görevi #%lu başladı (%s). Kapatmak için pencereyi kapat ya da: kill %lu\n",
+                    id, busy ? "yoğun: hiç uyumaz" : "sakin", id);
+    else kprintf("Demo başlatılamadı\n");
+}
+
+static void cmd_kill(int argc, char **argv) {
+    uint64_t id = 0;
+    if (argc < 2) { kprintf("Kullanım: kill <görev id>  (id'ler için: ps)\n"); return; }
+    for (const char *p = argv[1]; *p >= '0' && *p <= '9'; p++) id = id * 10 + (uint64_t)(*p - '0');
+    if (task_kill(id)) kprintf("Görev #%lu'e durma sinyali gönderildi\n", id);
+    else kprintf("Görev #%lu bulunamadı ya da sonlandırılamaz (shell/ui/idle)\n", id);
+}
+
 static void cmd_reboot(int argc, char **argv) {
     (void)argc; (void)argv;
     kprintf("Yeniden başlatılıyor...\n");
@@ -331,6 +366,9 @@ static const struct command commands[] = {
     { "mem",     "bellek kullanımı",                   cmd_mem },
     { "memtest", "kmalloc/kfree stres testi",          cmd_memtest },
     { "open",    "pencere aç: open sistem|hakkinda",   cmd_open },
+    { "ps",      "çalışan görevler",                   cmd_ps },
+    { "demo",    "demo görevi: demo [yogun]",          cmd_demo },
+    { "kill",    "görevi sonlandır: kill <id>",         cmd_kill },
     { "windows", "açık pencereleri listeler",          cmd_windows },
     { "about",   "AnkaOS hakkında",                    cmd_about },
     { "crash",   "kasıtlı kernel panic (test)",        cmd_crash },
@@ -406,8 +444,7 @@ static uint32_t wait_key(void) {
             console_set_cursor(on);
             next_blink = timer_ticks() + TIMER_HZ / 2;
         }
-        ui_poll();
-        cpu_idle();
+        cpu_idle();   // diğer görevlere CPU'yu bırak (UI görevi ekranı günceller)
     }
     console_set_cursor(true);
     return keyboard_getkey();
