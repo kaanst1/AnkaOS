@@ -5,7 +5,6 @@
 //   - TSS'i tanıtmak: kesme gelince hangi stack'e geçileceği (RSP0, IST) burada durur.
 #include <stdint.h>
 #include "gdt.h"
-#include "serial.h"
 
 struct tss {
     uint32_t reserved0;
@@ -69,6 +68,4 @@ void gdt_init(void) {
         : "rax", "memory");
 
     __asm__ volatile ("ltr %w0" : : "r"((uint16_t)GDT_TSS) : "memory");
-
-    serial_write("AnkaOS: GDT + TSS yuklendi\n");
 }

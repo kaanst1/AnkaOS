@@ -5,7 +5,8 @@
 #include "idt.h"
 #include "gdt.h"
 #include "io.h"
-#include "serial.h"
+#include "console.h"
+#include "kprintf.h"
 
 #define IDT_STUBS 48
 
@@ -59,18 +60,6 @@ void idt_init(void) {
 
     struct idtr idtr = { .limit = sizeof(idt) - 1, .base = (uint64_t)idt };
     __asm__ volatile ("lidt %0" : : "m"(idtr) : "memory");
-
-    serial_write("AnkaOS: IDT yuklendi (");
-    serial_write_dec(IDT_STUBS);
-    serial_write(" vektor)\n");
-}
-
-static void dump_reg(const char *name, uint64_t value) {
-    serial_write("  ");
-    serial_write(name);
-    serial_write("=");
-    serial_write_hex(value);
-    serial_write("\n");
 }
 
 void isr_handler(struct interrupt_frame *f) {
@@ -79,39 +68,31 @@ void isr_handler(struct interrupt_frame *f) {
         return;
     }
 
-    serial_write("\n*** EXCEPTION ");
-    serial_write_dec(f->vector);
-    serial_write(": ");
-    serial_write(exception_names[f->vector]);
-    serial_write(" ***\n");
-
     // Breakpoint (int3) zararsızdır: logla ve kaldığın yerden devam et.
     if (f->vector == 3) {
-        dump_reg("rip", f->rip);
+        kprintf("  (int3 yakalandı, rip=%p)\n", (void *)f->rip);
         return;
     }
 
-    dump_reg("err", f->error_code);
-    dump_reg("rip", f->rip);
-    dump_reg("rsp", f->rsp);
-    dump_reg("cs ", f->cs);
-    dump_reg("rfl", f->rflags);
+    console_set_color(0xEF476F);
+    kprintf("\n*** EXCEPTION %lu: %s ***\n", f->vector, exception_names[f->vector]);
+    console_set_color(0xE0DED4);
+
+    kprintf("  err=%016lx  rip=%016lx\n", f->error_code, f->rip);
+    kprintf("  rsp=%016lx  rfl=%016lx  cs=%lx\n", f->rsp, f->rflags, f->cs);
     if (f->vector == 14) {
         uint64_t cr2;
         __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
-        dump_reg("cr2", cr2); // erişilmeye çalışılan adres
-        serial_write("  ");
-        serial_write(f->error_code & 1 ? "koruma ihlali" : "sayfa yok");
-        serial_write(f->error_code & 2 ? ", yazma" : ", okuma");
-        serial_write(f->error_code & 4 ? ", user mode" : ", kernel mode");
-        serial_write("\n");
+        kprintf("  cr2=%016lx  (%s, %s, %s)\n", cr2,           // erişilmeye çalışılan adres
+                f->error_code & 1 ? "koruma ihlali" : "sayfa yok",
+                f->error_code & 2 ? "yazma" : "okuma",
+                f->error_code & 4 ? "user mode" : "kernel mode");
     }
-    dump_reg("rax", f->rax); dump_reg("rbx", f->rbx);
-    dump_reg("rcx", f->rcx); dump_reg("rdx", f->rdx);
-    dump_reg("rsi", f->rsi); dump_reg("rdi", f->rdi);
-    dump_reg("rbp", f->rbp);
+    kprintf("  rax=%016lx  rbx=%016lx  rcx=%016lx\n", f->rax, f->rbx, f->rcx);
+    kprintf("  rdx=%016lx  rsi=%016lx  rdi=%016lx\n", f->rdx, f->rsi, f->rdi);
+    kprintf("  rbp=%016lx  r8 =%016lx  r9 =%016lx\n", f->rbp, f->r8, f->r9);
 
-    serial_write("Sistem durduruldu.\n");
+    klog_err("Sistem durduruldu.");
     panic_screen();
     hcf();
 }
