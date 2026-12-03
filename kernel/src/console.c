@@ -22,6 +22,7 @@ static int cur_x, cur_y;
 static uint32_t fg_color, bg_color;
 static bool ready;
 static bool cursor_visible, cursor_drawn;
+static bool word_wrap;
 
 static void draw_cell(int cx, int cy) {
     struct cell *c = &cells[cy][cx];
@@ -121,7 +122,33 @@ static void putc_raw(uint32_t cp) {
         draw_cell(cur_x, cur_y);
         return;
     }
-    if (cur_x >= cols) newline();
+    if (cur_x >= cols) {
+        if (word_wrap && cp == ' ') { newline(); return; } // satır başında boşluk basma
+        if (word_wrap) {
+            // Satırdaki son kelimenin başını bul; kelime satırdan kısaysa onu alt satıra taşı
+            int start = cols;
+            while (start > 0 && cells[cur_y][start - 1].cp != ' ') start--;
+            if (start > 0) {
+                struct cell word[MAX_COLS];
+                int n = cols - start;
+                for (int i = 0; i < n; i++) {
+                    word[i] = cells[cur_y][start + i];
+                    cells[cur_y][start + i] = (struct cell){ ' ', fg_color };
+                    draw_cell(start + i, cur_y);
+                }
+                newline();
+                for (int i = 0; i < n; i++) {
+                    cells[cur_y][i] = word[i];
+                    draw_cell(i, cur_y);
+                }
+                cur_x = n;
+            } else {
+                newline();
+            }
+        } else {
+            newline();
+        }
+    }
     cells[cur_y][cur_x] = (struct cell){ cp, fg_color };
     draw_cell(cur_x, cur_y);
     cur_x++;
@@ -138,5 +165,16 @@ void console_write(const char *s) {
     if (!ready) return;
     cursor_erase();
     while (*s) putc_raw(utf8_next(&s));
+    cursor_paint();
+}
+
+void console_set_word_wrap(bool enabled) { word_wrap = enabled; }
+
+// Konsolu yeni konuma taşı ve içeriği tampondan yeniden çiz (pencere sürükleme için).
+void console_move(int64_t x, int64_t y) {
+    origin_x = x;
+    origin_y = y;
+    if (!ready) return;
+    redraw_all();
     cursor_paint();
 }

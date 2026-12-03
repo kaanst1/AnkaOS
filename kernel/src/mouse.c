@@ -1,0 +1,111 @@
+// PS/2 fare sürücüsü (8042 denetleyicisinin ikinci kanalı, IRQ12).
+//
+// Fare her harekette 3 baytlık paket yollar:
+//   bayt 0: düğmeler (bit 0-2), her zaman 1 olan bit 3, X/Y işaret bitleri (4, 5), taşma (6, 7)
+//   bayt 1: X hareketi, bayt 2: Y hareketi (9 bitlik işaretli sayının alt 8 biti)
+// Kesme işleyicisi sadece konumu günceller; çizimi ana akış (ui_poll) yapar.
+#include "mouse.h"
+#include "irq.h"
+#include "io.h"
+
+#define PS2_DATA   0x60
+#define PS2_STATUS 0x64
+#define PS2_CMD    0x64
+
+#define IRQ_MOUSE 12
+
+static volatile int64_t mx, my;
+static volatile uint8_t mbuttons;
+static volatile bool changed;
+static int64_t max_x, max_y;
+
+static uint8_t packet[3];
+static int packet_idx;
+
+// Denetleyiciye yazmadan önce giriş tamponunun boşalmasını bekle
+static bool wait_write(void) {
+    for (int i = 0; i < 100000; i++)
+        if ((inb(PS2_STATUS) & 0x02) == 0) return true;
+    return false;
+}
+
+// Okunacak veri gelmesini bekle
+static bool wait_read(void) {
+    for (int i = 0; i < 100000; i++)
+        if (inb(PS2_STATUS) & 0x01) return true;
+    return false;
+}
+
+static void ctrl_cmd(uint8_t cmd) { wait_write(); outb(PS2_CMD, cmd); }
+
+// Fareye komut gönder (0xD4 öneki "sonraki bayt ikinci kanala") ve ACK (0xFA) bekle
+static bool mouse_cmd(uint8_t cmd) {
+    ctrl_cmd(0xD4);
+    wait_write();
+    outb(PS2_DATA, cmd);
+    return wait_read() && inb(PS2_DATA) == 0xFA;
+}
+
+static void mouse_irq(struct interrupt_frame *frame) {
+    (void)frame;
+    uint8_t b = inb(PS2_DATA);
+
+    // Senkron: ilk baytın 3. biti her zaman 1; değilse paketin ortasındayız, at.
+    if (packet_idx == 0 && !(b & 0x08)) return;
+    packet[packet_idx++] = b;
+    if (packet_idx < 3) return;
+    packet_idx = 0;
+
+    uint8_t flags = packet[0];
+    if (flags & 0xC0) return; // taşma: güvenilmez paket
+
+    int64_t dx = (int64_t)packet[1] - ((flags & 0x10) ? 256 : 0);
+    int64_t dy = (int64_t)packet[2] - ((flags & 0x20) ? 256 : 0);
+
+    int64_t nx = mx + dx, ny = my - dy; // farede yukarı = pozitif, ekranda aşağı = pozitif
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx > max_x) nx = max_x;
+    if (ny > max_y) ny = max_y;
+    mx = nx;
+    my = ny;
+    mbuttons = flags & 0x07;
+    changed = true;
+}
+
+bool mouse_init(uint32_t screen_w, uint32_t screen_h) {
+    max_x = screen_w - 1;
+    max_y = screen_h - 1;
+    mx = screen_w / 2;
+    my = screen_h / 2;
+
+    ctrl_cmd(0xA8);                       // ikinci kanalı (fare) aç
+    ctrl_cmd(0x20);                       // yapılandırma baytını oku
+    if (!wait_read()) return false;
+    uint8_t cfg = inb(PS2_DATA);
+    cfg |= 0x02;                          // IRQ12'yi aç
+    cfg &= (uint8_t)~0x20;                // fare saatini aç
+    ctrl_cmd(0x60);                       // yapılandırma baytını yaz
+    wait_write();
+    outb(PS2_DATA, cfg);
+
+    if (!mouse_cmd(0xF6)) return false;   // varsayılan ayarlar
+    if (!mouse_cmd(0xF4)) return false;   // veri akışını başlat
+
+    while (inb(PS2_STATUS) & 0x01) inb(PS2_DATA); // artık baytları at
+    irq_register(IRQ_MOUSE, mouse_irq);
+    changed = true;
+    return true;
+}
+
+bool mouse_poll(struct mouse_state *out) {
+    if (!changed) return false;
+    uint64_t flags;                       // üç alanı tutarlı oku: kesmeleri kısa süre kapat
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    changed = false;
+    out->x = mx;
+    out->y = my;
+    out->buttons = mbuttons;
+    if (flags & 0x200) irq_enable();      // önceden açıksa geri aç
+    return true;
+}

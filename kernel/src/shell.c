@@ -11,6 +11,7 @@
 #include "irq.h"
 #include "io.h"
 #include "ai.h"
+#include "ui.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -101,7 +102,7 @@ static void cmd_about(int argc, char **argv) {
     console_set_color(COLOR_PROMPT);
     kprintf("AnkaOS");
     console_set_color(COLOR_TEXT);
-    kprintf(": sıfırdan yazılmış x86_64 hobi işletim sistemi\n");
+    kprintf(" v%s: sıfırdan yazılmış x86_64 hobi işletim sistemi\n", ANKAOS_VERSION);
     kprintf("Kaynak: github.com/kaanst1/AnkaOS\n");
 }
 
@@ -284,6 +285,7 @@ static uint32_t wait_key(void) {
             console_set_cursor(on);
             next_blink = timer_ticks() + TIMER_HZ / 2;
         }
+        ui_poll();
         cpu_idle();
     }
     console_set_cursor(true);

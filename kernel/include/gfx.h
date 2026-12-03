@@ -19,5 +19,12 @@ void gfx_draw_glyph(int64_t x, int64_t y, uint32_t codepoint, uint32_t fg, uint3
 // UTF-8 metin çizer (satır kaydırma yok), çizilen genişliği döner.
 int64_t gfx_draw_text(int64_t x, int64_t y, const char *utf8, uint32_t fg, uint32_t bg);
 
+// Metnin piksel genişliği (UTF-8)
+int64_t gfx_text_width(const char *utf8);
+
+// Fare imleci (sprite): taşı / gizle
+void gfx_cursor_move(int64_t x, int64_t y);
+void gfx_cursor_hide(void);
+
 // UTF-8 çözücü: *s'den bir karakter okur, işaretçiyi ilerletir. Geçersizse U+FFFD.
 uint32_t utf8_next(const char **s);

@@ -1,0 +1,16 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+#define MOUSE_LEFT   0x01
+#define MOUSE_RIGHT  0x02
+#define MOUSE_MIDDLE 0x04
+
+struct mouse_state {
+    int64_t x, y;       // ekran koordinatı (ekrana kırpılmış)
+    uint8_t buttons;    // MOUSE_* bitleri
+};
+
+bool mouse_init(uint32_t screen_w, uint32_t screen_h); // fare yoksa false
+// Son okumadan beri değişiklik varsa true döner ve durumu doldurur.
+bool mouse_poll(struct mouse_state *out);

@@ -10,3 +10,5 @@ void console_set_color(uint32_t fg);
 uint32_t console_get_color(void);
 void console_clear(void);
 void console_set_cursor(bool visible);
+void console_set_word_wrap(bool enabled); // kelimeleri satır sonunda bölme
+void console_move(int64_t x, int64_t y);

@@ -11,6 +11,9 @@ KERNEL  := build/kernel.elf
 
 LIMINE_BRANCH := v11.x-binary
 
+# -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
+QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime
+
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -ffreestanding -fno-stack-protector -fno-stack-check \
           -fno-PIC -fno-lto -m64 -march=x86-64 -mabi=sysv \
@@ -71,7 +74,7 @@ $(ISO): $(KERNEL) limine.conf vendor/limine/limine
 	./vendor/limine/limine bios-install $(ISO)
 
 run: $(ISO)
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio
+	$(QEMU) $(QEMU_FLAGS) -serial stdio
 
 # Mark (ANKA) AI köprüsüyle çalıştırır: COM2 bir unix socket'e bağlanır,
 # tools/anka_bridge.py bu socket'i Mark'ın API'sine (varsayılan http://127.0.0.1:8000) köprüler.
@@ -83,12 +86,12 @@ ANKA_URL ?= http://127.0.0.1:8000
 run-ai: $(ISO)
 	@rm -f $(AI_SOCK)
 	@python3 tools/anka_bridge.py --socket $(AI_SOCK) --url $(ANKA_URL) & BRIDGE=$$!; \
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio $(AI_QEMU_FLAGS); \
+	$(QEMU) $(QEMU_FLAGS) -serial stdio $(AI_QEMU_FLAGS); \
 	kill $$BRIDGE 2>/dev/null; rm -f $(AI_SOCK)
 
 # Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
 run-headless: $(ISO)
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -serial stdio -display none
+	$(QEMU) $(QEMU_FLAGS) -serial stdio -display none
 
 clean:
 	rm -rf build $(ISO)

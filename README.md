@@ -19,6 +19,9 @@ make clean run TEST=console   # kprintf biçimleri + kaydırma testi
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
 
+**Fare:** QEMU penceresine tıklayınca fare AnkaOS'a geçer (macOS'ta geri almak için Ctrl+Option+G).
+Terminal penceresini başlık çubuğundan tutup sürükleyebilirsin. Üst çubukta saat Mac'in yerel saatini gösterir.
+
 ## Mark ile konuşmak (AI)
 
 AnkaOS'un terminalinden [Mark (ANKA)](https://github.com/kaanst1) yapay zeka asistanıyla konuşulabilir:
@@ -42,8 +45,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 
 | Yol | Ne |
 |---|---|
-| `kernel/src/main.c` | Giriş noktası (`kmain`), masaüstü + terminal penceresi |
-| `kernel/src/gfx.c` | Piksel/dikdörtgen/glif/metin çizimi, UTF-8 çözücü |
+| `kernel/src/main.c` | Giriş noktası (`kmain`), açılış sırası |
+| `kernel/src/gfx.c` | Piksel/dikdörtgen/glif/metin çizimi, fare imleci (sprite), UTF-8 çözücü |
 | `kernel/src/console.c` | Pencere içi metin konsolu (hücre tamponu, kaydırma) |
 | `kernel/src/kprintf.c` | `kprintf`, `ksnprintf`, renkli `klog_ok/warn/err` |
 | `kernel/src/font.c`, `font_data.c` | Spleen 8x16 font (ASCII + Türkçe), `tools/bdf2c.py` ile üretilir |
@@ -55,6 +58,9 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
 | `kernel/src/shell.c` | Kernel içi shell: satır düzenleme, geçmiş, yerleşik komutlar |
 | `kernel/src/ai.c`, `tools/anka_bridge.py` | Mark AI istemcisi (COM2) ve Mac tarafı köprü |
+| `kernel/src/ui.c` | Masaüstü, üst çubuk + saat, pencere çizimi ve sürükleme |
+| `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
+| `kernel/src/rtc.c` | CMOS gerçek zamanlı saat |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -66,9 +72,10 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] Gerçek bitmap font (Türkçe destekli) + metin konsolu + `kprintf`
 - [x] PIC + PIT timer + PS/2 klavye (Türkçe Q) + basit shell
 - [x] Terminalden Mark (ANKA) yapay zekasıyla konuşma (seri port köprüsü)
-- [ ] PS/2 fare + imleç
+- [x] PS/2 fare + imleç, sürüklenebilir terminal penceresi, üst çubukta saat (RTC)
+- [x] Mark cevaplarında kelime kaydırma
 - [ ] Fiziksel/sanal bellek yönetimi, heap
-- [ ] Pencere yöneticisi (sürüklenebilir pencereler)
+- [ ] Gerçek pencere yöneticisi (birden fazla pencere, odak, kapatma)
 - [ ] Zamanlayıcı + multitasking
 - [ ] Dosya sistemi, user space, shell
 

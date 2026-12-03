@@ -9,6 +9,7 @@
 #include "timer.h"
 #include "irq.h"
 #include "gfx.h"
+#include "ui.h"
 
 #define ACK 0x06
 #define EOT 0x04
@@ -81,6 +82,7 @@ void ai_ask(const char *question) {
 
     if (!wait_byte(ACK, ACK_TIMEOUT_MS)) { bridge_missing(); return; }
 
+    console_set_word_wrap(true);
     const char *thinking = "Mark düşünüyor...";
     console_set_color(COLOR_DIM);
     console_write(thinking);
@@ -106,6 +108,7 @@ void ai_ask(const char *question) {
                 cancelled = true;
                 break;
             }
+            ui_poll();
             cpu_idle();
             continue;
         }
@@ -150,4 +153,5 @@ void ai_ask(const char *question) {
     (void)error;
     console_set_color(COLOR_TEXT);
     kprintf("\n");
+    console_set_word_wrap(false);
 }
