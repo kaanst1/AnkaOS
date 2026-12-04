@@ -19,7 +19,8 @@ FAT_DISK := anka-fat.img
 
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
 # Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
-QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime \
+# -cpu qemu64,+rdrand: TLS anahtarları için donanım rastgele sayı üreteci
+QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime -cpu qemu64,+rdrand \
               -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0 \
               -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1
 
@@ -75,7 +76,50 @@ $(KERNEL): $(OBJS) kernel/linker.ld
 USER_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe -ffreestanding -fno-stack-protector \
                -fno-pic -fno-pie -fno-lto -m64 -march=x86-64 -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
                -Iuser/include -Ikernel/include -MMD -MP
-USER_LIB   := build/user/crt0.o build/user/anka.o build/user/format.o
+USER_LIB   := build/user/crt0.o build/user/libanka.a build/user/libbearssl.a
+USER_TLS_CFLAGS := $(USER_CFLAGS) -Iuser/compat -Ivendor/bearssl/inc -Ibuild/user
+
+# --- BearSSL (TLS): ilk derlemede indirilir; SSE/AES-NI kapalı (FPU durumu kaydedilmiyor) ---
+BEARSSL_CFLAGS := -std=gnu99 -O2 -pipe -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-lto \
+                  -m64 -march=x86-64 -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+                  -Iuser/compat -Ivendor/bearssl/inc -Ivendor/bearssl/src \
+                  -DBR_RDRAND=0 -DBR_USE_GETENTROPY=0 -DBR_USE_URANDOM=0 -DBR_USE_WIN32_RAND=0 \
+                  -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_TIME=0 -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_POWER8=0 \
+                  -DBR_64=1 -DBR_LE_UNALIGNED=1
+AR := x86_64-elf-ar
+
+vendor/bearssl/inc/bearssl.h:
+	test -d vendor/bearssl || git clone --depth=1 https://www.bearssl.org/git/BearSSL vendor/bearssl
+
+# Kaynak listesi indirmeden sonra belli olduğu için arşiv alt make ile (paralel) üretilir
+BEARSSL_SRCS = $(shell find vendor/bearssl/src -name '*.c' 2>/dev/null)
+BEARSSL_OBJS = $(patsubst %.c,build/bearssl/%.o,$(notdir $(BEARSSL_SRCS)))
+
+build/user/libbearssl.a: vendor/bearssl/inc/bearssl.h
+	@echo "BearSSL derleniyor..."
+	$(MAKE) -j8 bearssl-lib
+
+.PHONY: bearssl-lib
+bearssl-lib: $(BEARSSL_OBJS)
+	@mkdir -p build/user
+	$(AR) rcs build/user/libbearssl.a $^
+
+build/bearssl/%.o:
+	@mkdir -p build/bearssl
+	$(CC) $(BEARSSL_CFLAGS) -c $(filter %/$*.c,$(BEARSSL_SRCS)) -o $@
+
+# Kök sertifikalar: Mac'in /etc/ssl/cert.pem dosyasından, BearSSL'in brssl aracıyla C koduna
+vendor/bearssl/build/brssl: vendor/bearssl/inc/bearssl.h
+	$(MAKE) -C vendor/bearssl build/brssl
+build/user/ta.h: vendor/bearssl/build/brssl
+	@mkdir -p build/user
+	vendor/bearssl/build/brssl ta /etc/ssl/cert.pem > $@ 2>/dev/null
+
+build/user/tls.o: user/lib/tls.c build/user/ta.h vendor/bearssl/inc/bearssl.h
+	$(CC) $(USER_TLS_CFLAGS) -c $< -o $@
+build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o
+	$(AR) rcs $@ $^
+
 USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))
 -include $(wildcard build/user/*.d)
 
@@ -93,7 +137,8 @@ build/user/prog_%.o: user/programs/%.c
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 build/bin/%: build/user/prog_%.o $(USER_LIB) user/linker.ld
 	@mkdir -p build/bin
-	$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld $(USER_LIB) $< -o $@
+	$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld \
+		build/user/crt0.o $< --start-group build/user/libanka.a build/user/libbearssl.a --end-group -o $@
 
 # --- initrd: rootfs/ klasörü ustar arşivi olarak (Limine modülü) ---
 # COPYFILE_DISABLE: macOS'un ._ dosyalarını ekleme; ustar: pax başlıkları olmasın

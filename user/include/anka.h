@@ -41,6 +41,7 @@
 #define SYS_SET_STDOUT  32
 #define SYS_CTRL_C      33
 #define SYS_NETINFO     34
+#define SYS_RANDOM      35
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -152,6 +153,14 @@ long read(int h, void *buf, size_t max, bool nonblock);   // h = -1: stdin. 0 EO
 long read_stdin(void *buf, size_t max);                   // bekleyerek
 int set_stdout(int h);                                    // -1: ekran
 bool ctrl_c_pressed(void);
+int get_random(void *buf, size_t len);    // 1: donanım kaynağı (RDRAND), 0: zayıf yedek
+
+// TLS (https) istemcisi: BearSSL, TLS 1.2, sertifika doğrulamalı (kök sertifikalar derlemede Mac'ten)
+int tls_open(const char *host, uint32_t ip, uint16_t port);   // 0 başarılı, < 0 hata
+long tls_write(const void *data, size_t len);
+long tls_read(void *buf, size_t max);       // 0: bağlantı bitti, < 0 hata
+void tls_close(void);
+const char *tls_error(void);                // son hatanın açıklaması
 extern bool anka_ignore_epipe;   // false ise boru kapanınca write programı sonlandırır (SIGPIPE gibi)
 long wait_pid(long pid, bool block);                     // çıkış kodu; E_CALISIYOR / E_COCUK_YOK
 int kill(long pid);
@@ -170,6 +179,8 @@ void unix_to_time(uint64_t secs, struct anka_time *t);
 // libc
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
+void *memmove(void *d, const void *s, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
 int strncmp(const char *a, const char *b, size_t n);
 char *strcpy(char *d, const char *s);
 char *strchr(const char *s, int c);

@@ -13,3 +13,8 @@ AnkaOS yol haritası
 [x] User space: ring 3 programlar, sistem çağrıları
 [x] Kabuk user space'te (/bin/kabuk), arka plan işleri, malloc
 [x] Ağ: e1000e sürücüsü, ARP/IP/ICMP/UDP/DHCP/DNS/TCP, HTTP, Mark ağdan
+[x] Programlara soketler, pipe ve yönlendirme
+[x] FAT32 ikinci disk
+[x] HTTPS (TLS 1.2, BearSSL)
+[ ] Çok çekirdek (SMP)
+[ ] USB'den gerçek bilgisayarda açılış

@@ -1,23 +1,22 @@
-// hava: wttr.in'den hava durumu (HTTP, kullanıcı modunda). Kullanım: hava [şehir]
+// hava: wttr.in'den hava durumu (HTTPS/TLS, kullanıcı modunda). Kullanım: hava [şehir]
 #include "anka.h"
 
 int main(int argc, char **argv) {
     const char *city = argc > 1 ? argv[1] : "Istanbul";
     uint32_t ip;
     if (net_lookup("wttr.in", &ip) != 0) { printf("hava: wttr.in çözülemedi (ağ var mı?)\n"); return 1; }
-    int s = tcp_connect(ip, 80, 8000);
-    if (s < 0) { printf("hava: wttr.in'e bağlanılamadı\n"); return 1; }
+    if (tls_open("wttr.in", ip, 443) < 0) { printf("hava: TLS: %s\n", tls_error()); return 1; }
     char req[512];
     // %l konum, %C durum, %t sıcaklık, %f hissedilen, %h nem (emoji içermeyen biçim)
     int rl = snprintf(req, sizeof req,
         "GET /%s?format=%%l:+%%C,+%%t+(hissedilen+%%f),+nem+%%h&lang=tr HTTP/1.0\r\n"
         "Host: wttr.in\r\nUser-Agent: curl/8 (AnkaOS)\r\nConnection: close\r\n\r\n", city);
-    tcp_send(s, req, (size_t)rl);
+    tls_write(req, (size_t)rl);
     char resp[4096];
     size_t len = 0;
     long n;
-    while (len < sizeof resp - 1 && (n = tcp_recv(s, resp + len, sizeof resp - 1 - len, 10000)) > 0) len += (size_t)n;
-    close(s);
+    while (len < sizeof resp - 1 && (n = tls_read(resp + len, sizeof resp - 1 - len)) > 0) len += (size_t)n;
+    tls_close();
     resp[len] = '\0';
     char *body = NULL;
     for (size_t i = 0; i + 3 < len; i++)

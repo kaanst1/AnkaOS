@@ -1,39 +1,54 @@
-// getir: HTTP ile dosya/sayfa indirir (kullanıcı modunda, soket sistem çağrılarıyla).
-//   getir http://adres[:port]/yol [dosya]
+// getir: HTTP/HTTPS ile dosya/sayfa indirir (kullanıcı modunda, soket sistem çağrılarıyla;
+// https için BearSSL ile TLS 1.2, sertifika doğrulamalı).
+//   getir http(s)://adres[:port]/yol [dosya]
 // Dosya verilmezse gövde stdout'a yazılır (borulara verilebilir: getir ... | bul kelime)
 #include "anka.h"
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("Kullanım: getir http://adres[:port]/yol [dosya]\n"); return 1; }
+    if (argc < 2) { printf("Kullanım: getir http(s)://adres[:port]/yol [dosya]\n"); return 1; }
     const char *u = argv[1];
-    if (!strncmp(u, "https://", 8)) { printf("getir: https desteklenmiyor (TLS yok)\n"); return 1; }
-    if (!strncmp(u, "http://", 7)) u += 7;
+    bool tls = !strncmp(u, "https://", 8);
+    if (tls) u += 8;
+    else if (!strncmp(u, "http://", 7)) u += 7;
     char host[128];
     size_t hl = 0;
     while (*u && *u != '/' && *u != ':' && hl < sizeof host - 1) host[hl++] = *u++;
     host[hl] = '\0';
-    int port = 80;
+    int port = tls ? 443 : 80;
     if (*u == ':') { port = atoi(u + 1); while (*u && *u != '/') u++; }
     const char *path = *u ? u : "/";
 
     uint32_t ip;
     if (net_lookup(host, &ip) != 0) { printf("getir: %s çözülemedi (ağ var mı?)\n", host); return 1; }
-    int s = tcp_connect(ip, (uint16_t)port, 5000);
-    if (s < 0) { printf("getir: %s:%d bağlanılamadı\n", host, port); return 1; }
+    int s = -1;
+    uint64_t t0 = uptime_ms();
+    if (tls) {
+        if (tls_open(host, ip, (uint16_t)port) < 0) { printf("getir: TLS: %s\n", tls_error()); return 1; }
+        // stderr olmadığı için bilgi satırı sadece dosyaya kaydederken (stdout boruda veri taşırken değil)
+        if (argc >= 3) {
+            set_color(RENK_SOLUK);
+            printf("TLS 1.2 bağlantısı kuruldu, sertifika doğrulandı (%lu ms)\n", uptime_ms() - t0);
+            set_color(RENK_NORMAL);
+        }
+    } else {
+        s = tcp_connect(ip, (uint16_t)port, 5000);
+        if (s < 0) { printf("getir: %s:%d bağlanılamadı\n", host, port); return 1; }
+    }
     char req[512];
     int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: curl/8 (AnkaOS getir)\r\n"
                       "Connection: close\r\n\r\n", path, host);
-    if (tcp_send(s, req, (size_t)rl) < 0) { printf("getir: istek gönderilemedi\n"); return 1; }
+    if ((tls ? tls_write(req, (size_t)rl) : tcp_send(s, req, (size_t)rl)) < 0) { printf("getir: istek gönderilemedi\n"); return 1; }
 
     size_t cap = 65536, len = 0;
     char *resp = malloc(cap);
     long n;
     uint64_t start = uptime_ms();
-    while ((n = tcp_recv(s, resp + len, cap - len - 1, 10000)) > 0) {
+    while ((n = tls ? tls_read(resp + len, cap - len - 1) : tcp_recv(s, resp + len, cap - len - 1, 10000)) > 0) {
         len += (size_t)n;
         if (cap - len < 4096) { cap *= 2; resp = realloc(resp, cap); }
     }
-    close(s);
+    if (n < 0 && tls) printf("getir: TLS: %s\n", tls_error());
+    if (tls) tls_close(); else close(s);
     resp[len] = '\0';
     char *body = NULL;
     for (size_t i = 0; i + 3 < len; i++)

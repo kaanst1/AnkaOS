@@ -38,6 +38,19 @@ long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (lon
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
 bool ctrl_c_pressed(void) { return syscall0(SYS_CTRL_C) != 0; }
+int get_random(void *b, size_t n) { return (int)syscall3(SYS_RANDOM, (long)b, (long)n, 0); }
+void *memmove(void *d, const void *s, size_t n) {
+    unsigned char *dd = d;
+    const unsigned char *ss = s;
+    if (dd < ss) for (size_t i = 0; i < n; i++) dd[i] = ss[i];
+    else for (size_t i = n; i > 0; i--) dd[i - 1] = ss[i - 1];
+    return d;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *p = a, *q = b;
+    for (size_t i = 0; i < n; i++) if (p[i] != q[i]) return p[i] - q[i];
+    return 0;
+}
 long wait_pid(long pid, bool block) { return syscall3(SYS_WAIT, pid, block, 0); }
 int kill(long pid) { return (int)syscall1(SYS_KILL, pid); }
 int chdir(const char *p) { return (int)syscall1(SYS_CHDIR, (long)p); }

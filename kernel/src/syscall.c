@@ -485,6 +485,57 @@ static int64_t sys_netinfo(uint64_t u) {
     return 0;
 }
 
+// ---- rastgelelik (TLS anahtarları için) -----------------------------------------
+// İşlemcide RDRAND varsa donanım rastgele sayı üreteci kullanılır. Yoksa TSC (zaman sayacı) ve
+// tick'lerin splitmix64 ile karıştırılması: TAHMİN EDİLEBİLİR olabilir, sadece yedek.
+
+static int rdrand_state = -1;     // -1 bilinmiyor, 0 yok, 1 var
+
+static bool have_rdrand(void) {
+    if (rdrand_state < 0) {
+        uint32_t a, b, c, d;
+        __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+        rdrand_state = (c >> 30) & 1;
+    }
+    return rdrand_state == 1;
+}
+
+static uint64_t mix_state;
+static uint64_t splitmix(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+static uint64_t random64(bool *hw) {
+    if (have_rdrand()) {
+        for (int tries = 0; tries < 10; tries++) {
+            uint64_t v;
+            uint8_t ok;
+            __asm__ volatile ("rdrand %0; setc %1" : "=r"(v), "=qm"(ok));
+            if (ok) { *hw = true; return v; }
+        }
+    }
+    *hw = false;
+    uint32_t lo, hi;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    mix_state = splitmix(mix_state ^ ((uint64_t)hi << 32 | lo) ^ (timer_ticks() << 17));
+    return mix_state;
+}
+
+static int64_t sys_random(uint64_t ubuf, uint64_t len) {
+    if (len > 4096 || !vmm_user_ok(ubuf, len, true)) return EFAULT;
+    bool hw = true;
+    for (uint64_t i = 0; i < len; i += 8) {
+        bool h;
+        uint64_t v = random64(&h);
+        hw = hw && h;
+        for (uint64_t k = 0; k < 8 && i + k < len; k++) ((uint8_t *)ubuf)[i + k] = (uint8_t)(v >> (8 * k));
+    }
+    return hw ? 1 : 0;
+}
+
 void syscall_dispatch(struct interrupt_frame *f) {
     // Sistem çağrısı sırasında kesmeler açık olsun: uzun işlerde (dosya, uyku) sistem akmaya devam etsin
     __asm__ volatile ("sti");
@@ -525,6 +576,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_SET_STDOUT: r = sys_set_stdout((int64_t)f->rdi); break;
     case SYS_CTRL_C:     r = keyboard_take_ctrl_c(); break;
     case SYS_NETINFO:    r = sys_netinfo(f->rdi); break;
+    case SYS_RANDOM:     r = sys_random(f->rdi, f->rsi); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

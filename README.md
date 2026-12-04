@@ -54,7 +54,7 @@ renklendirir), `buyuk` (Türkçe kurallarıyla büyük harf), `sirala [-r]`, `ba
 
 **Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
 (ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi
-değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Ağ programları (soket sistem çağrılarıyla): `getir http://... [dosya]`, `hava [şehir]`. Örnekler: `merhaba`, `bilgi`, `sayac`,
+değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Ağ programları (soket sistem çağrılarıyla): `getir http(s)://... [dosya]`, `hava [şehir]` (https). Örnekler: `merhaba`, `bilgi`, `sayac`,
 `tahmin`, `not`, `hata oku|yaz|null|cli|syscall|sonsuz` (kasıtlı kural ihlalleri). Yeni program yazmak
 için `user/programs/` altına bir `.c` dosyası ekle (`#include "anka.h"`); `make` onu `/bin`'e koyar.
 
@@ -67,7 +67,10 @@ pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile termin
 **Ağ:** Intel e1000/e1000e sürücüsü ve sıfırdan yazılmış TCP/IP yığını (Ethernet, ARP, IPv4, ICMP, UDP,
 DHCP, DNS, TCP). QEMU'nun user ağında AnkaOS açılışta DHCP ile 10.0.2.15 adresini alır; Mac'e 10.0.2.2
 üzerinden, internete NAT ile çıkar. Komutlar: `ag` (durum), `ping`, `dns`, `getir http://... [dosya]`.
-Sınırlamalar: sadece HTTP (TLS yok), TCP sade (pencere ölçekleme/tıkanıklık kontrolü yok), kart kesme
+**HTTPS:** Kullanıcı programları [BearSSL](https://bearssl.org) (MIT) ile TLS 1.2 konuşur; sertifikalar gerçekten
+doğrulanır (kök sertifikalar derlemede Mac'in `/etc/ssl/cert.pem` dosyasından üretilir, tarih RTC'den). BearSSL
+ilk derlemede `vendor/`'a indirilir; SSE/AES-NI kodu kapalıdır. Rastgelelik için QEMU'da RDRAND açılır.
+Sınırlamalar: TLS 1.3 yok, kernel'in kendi `getir`/`mark` komutları sadece HTTP; TCP sade (pencere ölçekleme/tıkanıklık kontrolü yok), kart kesme
 yerine 1 ms'de bir yoklanıyor.
 
 ## Mark ile konuşmak (AI)
@@ -125,6 +128,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/handle.c` | Programların handle tablosu: TCP bağlantıları ve pipe uçları |
 | `kernel/src/syscall.c` | Sistem çağrıları (`int 0x80`), kullanıcı işaretçisi doğrulama |
 | `kernel/src/format.c` | printf biçimlendirici (kernel ve kullanıcı kütüphanesi ortak) |
+| `user/lib/tls.c` | TLS istemcisi: BearSSL'i TCP sistem çağrılarına bağlar |
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
 | `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
@@ -150,9 +154,12 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
+- [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden
 
 ## Lisanslar
+
+TLS: [BearSSL](https://bearssl.org) © Thomas Pornin, MIT (derlemede indirilir, repoda yok).
 
 Font: [Spleen](https://github.com/fcambus/spleen) © Frederic Cambus, BSD-2 (`third_party/spleen/LICENSE`).

@@ -39,6 +39,7 @@
 #define SYS_SET_STDOUT  32  // (handle ya da -1=ekran) kendi çıktısını yönlendir
 #define SYS_CTRL_C      33  // () -> Ctrl+C basıldıysa 1 (bayrağı temizler)
 #define SYS_NETINFO     34  // (struct anka_netinfo *)
+#define SYS_RANDOM      35  // (tampon, uzunluk) -> 1: donanım (RDRAND), 0: yedek kaynak
 
 #define SYSCALL_VECTOR 0x80
 
