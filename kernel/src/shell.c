@@ -719,6 +719,20 @@ static void cmd_cekirdek(int argc, char **argv) {
     for (int i = 0; i < n; i++) kprintf(" #%d(APIC %u)%s", i, smp_lapic_id(i), i == 0 ? "[BSP]" : "");
     kprintf("\n");
     if (argc < 2 || !streq(argv[1], "test")) {
+        // Son 1 saniyedeki doluluk: her işlemcinin "boşta olmayan" tick oranı
+        struct cpu_stats a[SMP_MAX_CPUS], b[SMP_MAX_CPUS];
+        for (int i = 0; i < n; i++) sched_cpu_stats(i, &a[i]);
+        task_sleep_ms(1000);
+        for (int i = 0; i < n; i++) {
+            sched_cpu_stats(i, &b[i]);
+            uint64_t dt = b[i].ticks - a[i].ticks, db = b[i].busy - a[i].busy;
+            int pct = dt ? (int)(db * 100 / dt) : 0;
+            kprintf("  #%d  %3d%%  ", i, pct);
+            console_set_color(pct > 50 ? COLOR_PROMPT : COLOR_DIM);
+            for (int k = 0; k < 20; k++) kprintf(k < pct / 5 ? "#" : ".");
+            console_set_color(COLOR_TEXT);
+            kprintf("  şu an: %s (#%lu), %lu görev geçişi\n", b[i].task, b[i].task_id, b[i].switches);
+        }
         console_set_color(COLOR_DIM);
         kprintf("Kıyaslama: cekirdek test [sınır]  (asal sayıları önce 1, sonra %d işlemciyle sayar)\n", n);
         console_set_color(COLOR_TEXT);

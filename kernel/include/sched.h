@@ -25,6 +25,11 @@ struct task {
     uint64_t brk_start, brk_end;    // kullanıcı heap'i (sbrk)
     struct handle *handles;         // açık soket/pipe tablosu (kullanıcı programları; handle.c)
     int stdin_h, stdout_h;          // -1: klavye/ekran, aksi halde handle numarası
+    // Çok çekirdek
+    bool is_idle;                   // işlemcinin boşta görevi (seçimde atlanır)
+    int pin;                        // 0: herhangi, n: sadece n-1 numaralı işlemcide çalışır
+    volatile int running_on;        // 0: çalışmıyor, n: n-1 numaralı işlemcide çalışıyor
+    int last_cpu;
     struct task *next;              // dairesel görev listesi
 };
 
@@ -54,7 +59,23 @@ void task_yield(void);
 void task_sleep_ms(uint64_t ms);
 void task_exit(void) __attribute__((noreturn));
 bool task_kill(uint64_t id);        // kill_requested işaretler; false: yok veya öldürülemez
-void sched_tick(void);              // timer kesmesinden çağrılır
+struct interrupt_frame;
+// Zamanlayıcı tick'i (BSP: PIT kesmesi, AP'ler: BSP'nin yolladığı IPI). Çekirdek kilidini
+// beklemez: alamazsa bu tick'i atlar.
+void sched_tick(struct interrupt_frame *f);
+void sched_init_ap(int cpu);        // AP: o anki akışı işlemcinin boşta görevi yapar
+void sched_idle_loop(void) __attribute__((noreturn));
+
+// Büyük çekirdek kilidi (BKL): kernel kodu aynı anda tek işlemcide çalışır; kullanıcı programları
+// (ring 3) tüm işlemcilerde paralel çalışır. Kesme/sistem çağrısı girişinde alınır, ring 3'e
+// dönüşte ve boşta beklerken bırakılır. Görev değişimi her zaman kilit tutulurken olur.
+void bkl_lock(void);
+bool bkl_trylock(void);
+void bkl_unlock(void);
+bool bkl_mine(void);
+
+struct cpu_stats { uint64_t ticks, busy, lock_misses, switches; uint64_t task_id; char task[24]; bool online; };
+void sched_cpu_stats(int cpu, struct cpu_stats *out);
 
 // ps için anlık görüntü
 struct task_info {

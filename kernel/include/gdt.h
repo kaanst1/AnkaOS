@@ -16,4 +16,5 @@ void gdt_init(void);
 
 #include <stdint.h>
 void gdt_set_kernel_stack(uint64_t top);
-void gdt_load(void);   // GDT'yi yükle + segmentleri yenile (TSS yüklemez; AP'ler için de)
+void gdt_init_cpu(int cpu);   // işlemciye kendi GDT/TSS'ini kurup yükler (AP'ler)
+int gdt_cpu_index(void);      // bu kodu çalıştıran işlemcinin numarası (0 = BSP)

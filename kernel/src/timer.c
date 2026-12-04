@@ -3,6 +3,7 @@
 #include "irq.h"
 #include "io.h"
 #include "sched.h"
+#include "smp.h"
 
 #define PIT_BASE_HZ 1193182
 #define PIT_CH0     0x40
@@ -10,10 +11,11 @@
 
 static volatile uint64_t ticks;
 
+// Çekirdek kilidi alınmadan çalışır: kilidi tutan işlemci zamanın ilerlemesini bekliyor olabilir
 static void timer_irq(struct interrupt_frame *frame) {
-    (void)frame;
     ticks++;
-    sched_tick();   // zaman dilimi dolduysa başka göreve geç
+    smp_broadcast_tick();   // yardımcı işlemcilere de tick (onların zaman dilimi için)
+    sched_tick(frame);      // zaman dilimi dolduysa başka göreve geç
 }
 
 void timer_init(void) {

@@ -106,11 +106,9 @@ static void user_fault(struct interrupt_frame *f) {
     process_exit(128 + (int)f->vector);
 }
 
-void isr_handler(struct interrupt_frame *f) {
-    // IPI: uyuyan bir yardımcı işlemciyi (AP) uyandırmak için; sadece EOI (AP'de zamanlayıcı yok)
-    if (f->vector == IPI_VECTOR) { lapic_eoi(); return; }
-    bool from_user = (f->cs & 3) == 3;
+static void panic(struct interrupt_frame *f) __attribute__((noreturn));
 
+static void handle(struct interrupt_frame *f, bool from_user) {
     if (f->vector == SYSCALL_VECTOR) {
         syscall_dispatch(f);
         return;
@@ -128,7 +126,24 @@ void isr_handler(struct interrupt_frame *f) {
         kprintf("  (int3 yakalandı, rip=%p)\n", (void *)f->rip);
         return;
     }
+    panic(f);
+}
 
+// Tüm kesmelerin ortak girişi. Zamanlama tick'leri (PIT, IPI) çekirdek kilidini kendileri
+// "dene-al" ile yönetir; diğer her şey kilidi alır (bu işlemci zaten tutmuyorsa) ve çıkarken
+// bırakır. Arada başka göreve geçilirse, bu çerçeve o görev yeniden seçildiğinde devam eder.
+void isr_handler(struct interrupt_frame *f) {
+    if (f->vector == IPI_VECTOR) { lapic_eoi(); sched_tick(f); return; }
+    if (f->vector == IRQ_SPURIOUS_VECTOR) return;
+    if (f->vector == IRQ_BASE_VECTOR + IRQ_TIMER) { irq_dispatch(f); return; }
+    bool from_user = (f->cs & 3) == 3;
+    bool took = !bkl_mine();
+    if (took) bkl_lock();
+    handle(f, from_user);
+    if (took) bkl_unlock();
+}
+
+static void panic(struct interrupt_frame *f) {
     gui_lock_panic_bypass();   // başka görev kilidi tutuyor olabilir: panikte kilit bekleme
     console_set_cursor(false);
     console_set_color(0xEF476F);
@@ -152,4 +167,5 @@ void isr_handler(struct interrupt_frame *f) {
     klog_err("Sistem durduruldu.");
     panic_screen();
     hcf();
+    for (;;) __asm__ volatile ("cli; hlt");
 }

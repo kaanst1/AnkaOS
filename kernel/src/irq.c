@@ -198,6 +198,15 @@ void lapic_send_ipi(uint32_t apic_id, uint8_t vector) {
     irq_restore(f);
 }
 
+// Kendisi hariç tüm işlemcilere IPI (kısayol: tek ICR yazımı)
+void lapic_send_ipi_others(uint8_t vector) {
+    if (!lapic) return;
+    uint64_t f = irq_save();
+    while (lapic_read(LAPIC_ICR_LOW) & (1u << 12)) { }
+    lapic_write(LAPIC_ICR_LOW, (3u << 18) | vector);
+    irq_restore(f);
+}
+
 // AP'de: öncelik eşiği 0, APIC yazılımsal olarak açık
 void lapic_init_ap(void) {
     if (!lapic) return;

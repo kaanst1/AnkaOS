@@ -31,6 +31,7 @@ bool lapic_ready(void);
 void lapic_eoi(void);
 uint32_t lapic_id(void);
 void lapic_send_ipi(uint32_t apic_id, uint8_t vector);
+void lapic_send_ipi_others(uint8_t vector);
 void lapic_init_ap(void);
 
 static inline void irq_enable(void)  { __asm__ volatile ("sti"); }

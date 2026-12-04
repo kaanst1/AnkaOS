@@ -107,6 +107,7 @@ static void process_start(void *arg) {
     vmm_space_activate(si.space);
     gdt_set_kernel_stack(t->kstack_top);
     irq_restore(f);
+    bkl_unlock();          // ring 3'te çekirdek kilidi tutulmaz (diğer işlemciler kernel'e girebilsin)
     enter_user(si.entry, si.rsp, si.argc, si.argv);
 }
 

@@ -35,6 +35,7 @@ context_switch:
  */
 .global task_trampoline
 task_trampoline:
+    call sched_after_switch /* bırakılan görevi "çalışmıyor" işaretle (çekirdek kilidi tutuluyor) */
     sti
     movq %r13, %rdi
     callq *%r12

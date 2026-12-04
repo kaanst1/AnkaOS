@@ -281,7 +281,7 @@ void kmain(void) {
     else klog_warn("PS/2 fare bulunamadı");
 
     smp_init(mp_request.response);
-    if (smp_cpu_count() > 1) klog_ok("Çok çekirdek: %d işlemci çalışıyor (yardımcılar hesaplama işleri için)", smp_cpu_count());
+    if (smp_cpu_count() > 1) klog_ok("Çok çekirdek: %d işlemci çalışıyor (programlar tüm çekirdeklerde paralel)", smp_cpu_count());
 
     task_create("ui", ui_task, NULL, false);
     klog_ok("Zamanlayıcı: kesintili round-robin, %d ms dilim (görevler: ps)", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);

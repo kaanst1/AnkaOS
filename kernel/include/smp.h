@@ -2,9 +2,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Çok çekirdek (ilk aşama): yardımcı işlemciler (AP) uyandırılır ve kendi aralarında paylaşılan
-// hiçbir kernel yapısına dokunmayan hesaplama işlerini paralel çalıştırır. Zamanlayıcı, programlar ve
-// sürücüler şimdilik sadece ilk işlemcide (BSP) çalışır.
+// Çok çekirdek: yardımcı işlemciler (AP) zamanlayıcıya katılır; kullanıcı programları tüm işlemcilerde
+// paralel çalışır, kernel kodu çekirdek kilidi (BKL) altında tek seferde tek işlemcide.
 #define SMP_MAX_CPUS 16
 
 struct limine_mp_response;
@@ -16,3 +15,4 @@ uint32_t smp_lapic_id(int cpu);
 // fn sadece kendi stack'ini ve arg'ı kullanmalı (kilit, heap, ekran yok).
 typedef void (*smp_job_fn)(int cpu, int ncpu, void *arg);
 void smp_run(smp_job_fn fn, void *arg);
+void smp_broadcast_tick(void);   // PIT kesmesinden: diğer işlemcilere zaman dilimi tick'i
