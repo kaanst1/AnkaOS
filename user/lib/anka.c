@@ -37,6 +37,7 @@ int pipe(int ends[2]) { return (int)syscall1(SYS_PIPE, (long)ends); }
 long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (long)b, (long)m, nb); }
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
+bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool ctrl_c_pressed(void) { return syscall0(SYS_CTRL_C) != 0; }
 int get_random(void *b, size_t n) { return (int)syscall3(SYS_RANDOM, (long)b, (long)n, 0); }
 void *memmove(void *d, const void *s, size_t n) {

@@ -189,9 +189,14 @@ int fat_mount(int disk, const char *path) {
     for (uint32_t c = 2; c < fs.cluster_count + 2; c++) if (fs.fat[c] & 0x0FFFFFFF) fs.used_clusters++;
     // GÜVENLİK: "yeniden yazarak yazma" sadece QEMU'nun sanal diskinde; gerçek bir FAT diskte salt okunur
     const char *model = disk_get_n(disk)->model;
-    const char *q = "QEMU HARDDISK";
-    fs.read_only = false;
-    for (int i = 0; q[i]; i++) if (model[i] != q[i]) { fs.read_only = true; break; }
+    fs.read_only = true;
+    static const char *const virt[] = { "QEMU HARDDISK", "QEMU NVMe Ctrl" };
+    for (int k = 0; k < 2; k++) {
+        const char *q = virt[k];
+        int i = 0;
+        while (q[i] && model[i] == q[i]) i++;
+        if (!q[i] && !model[i]) fs.read_only = false;
+    }
     fs.mounted = true;
     fs.dirty = false;
     vfs_set_change_hook(on_change);

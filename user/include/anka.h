@@ -45,6 +45,7 @@
 #define SYS_WIN_CREATE  36
 #define SYS_WIN_DRAW    37
 #define SYS_WIN_EVENT   38
+#define SYS_STDOUT_TTY  39
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -154,6 +155,7 @@ void netinfo(struct anka_netinfo *out);
 int pipe(int ends[2]);                                    // ends[0] okuma, ends[1] yazma
 long read(int h, void *buf, size_t max, bool nonblock);   // h = -1: stdin. 0 EOF, -11 veri yok
 long read_stdin(void *buf, size_t max);                   // bekleyerek
+bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
 int set_stdout(int h);                                    // -1: ekran
 bool ctrl_c_pressed(void);
 int get_random(void *buf, size_t len);    // 1: donanım kaynağı (RDRAND), 0: zayıf yedek

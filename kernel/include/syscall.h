@@ -43,6 +43,7 @@
 #define SYS_WIN_CREATE  36  // (genişlik, yükseklik, başlık) -> handle
 #define SYS_WIN_DRAW    37  // (handle, pikseller 0xRRGGBB, genişlik, yükseklik)
 #define SYS_WIN_EVENT   38  // (handle, struct uwin_event *, bekleme_ms) -> 1 olay / 0 yok
+#define SYS_STDOUT_TTY  39  // () -> 1: çıktı ekrana gidiyor, 0: pipe/dosyaya yönlendirilmiş
 
 #define SYSCALL_VECTOR 0x80
 

@@ -614,6 +614,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_WIN_CREATE: r = sys_win_create(f->rdi, f->rsi, f->rdx); break;
     case SYS_WIN_DRAW:   r = sys_win_draw(f->rdi, f->rsi, f->rdx, f->r10); break;
     case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
+    case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

@@ -66,7 +66,8 @@ int main(int argc, char **argv) {
         set_color(RENK_NORMAL);
     } else {
         write(body, blen);
-        if (blen && body[blen - 1] != '\n') write("\n", 1);
+        // Ekranda istem yeni satırda başlasın; yönlendirilmişse veri olduğu gibi kalsın (ikili dosyalar)
+        if (blen && body[blen - 1] != '\n' && stdout_is_tty()) write("\n", 1);
     }
     return status == 200 ? 0 : 2;
 }

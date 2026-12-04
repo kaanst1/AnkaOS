@@ -25,6 +25,7 @@
 #include "fat.h"
 #include "smp.h"
 #include "usb.h"
+#include "nvme.h"
 #include "process.h"
 #include "net.h"
 
@@ -115,12 +116,15 @@ static void load_initrd(void) {
 
 static void storage_init(void) {
     int devices = pci_scan();
-    if (ahci_init()) {
+    ahci_init();
+    nvme_init();
+    if (disk_total()) {
         const struct disk_info *d = disk_get();
-        klog_ok("PCI: %d cihaz. Disk: %s, %lu MiB (AHCI port %d)", devices, d->model,
-                d->sectors * SECTOR_SIZE >> 20, d->port);
+        klog_ok("PCI: %d cihaz. Disk: %s, %lu MiB (%s %d)%s", devices, d->model,
+                d->sectors * SECTOR_SIZE >> 20, d->bus, d->port,
+                disk_total() > 1 ? " + diğer diskler (disk)" : "");
     } else {
-        klog_warn("PCI: %d cihaz, SATA disk yok: dosyalar kalıcı değil", devices);
+        klog_warn("PCI: %d cihaz, disk yok (SATA/NVMe): dosyalar kalıcı değil", devices);
     }
 
     int files = 0;

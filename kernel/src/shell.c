@@ -27,6 +27,7 @@
 #include "smp.h"
 #include "uwin.h"
 #include "usb.h"
+#include "nvme.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -622,8 +623,9 @@ static void print_line(const char *line) { kprintf("  %s\n", line); }
 static void cmd_disk(int argc, char **argv) {
     const struct disk_info *d = disk_get();
     if (!d->present) {
-        kprintf("SATA disk yok. Denetleyici durumu:\n");
+        kprintf("Disk yok (SATA/NVMe). Denetleyici durumu:\n");
         ahci_debug(print_line);
+        nvme_debug(print_line);
         return;
     }
     if (argc >= 2 && streq(argv[1], "sifirla")) {
@@ -639,9 +641,14 @@ static void cmd_disk(int argc, char **argv) {
     struct store_info si;
     store_get_info(&si);
     console_set_color(COLOR_PROMPT); kprintf("Disk\n"); console_set_color(COLOR_TEXT);
-    kprintf("  model            %s (AHCI port %d)\n", d->model, d->port);
+    kprintf("  model            %s (%s %d)\n", d->model, d->bus, d->port);
     kprintf("  boyut            "); print_size(d->sectors * SECTOR_SIZE);
     kprintf("  (%lu sektör)\n", d->sectors);
+    for (int i = 1; i < disk_total(); i++) {
+        const struct disk_info *o = disk_get_n(i);
+        kprintf("  disk %d           %s (%s %d), ", i, o->model, o->bus, o->port);
+        print_size(o->sectors * SECTOR_SIZE); kprintf("\n");
+    }
     console_set_color(COLOR_PROMPT); kprintf("Kalıcı dosya sistemi\n"); console_set_color(COLOR_TEXT);
     kprintf("  son görüntü      #%lu, yuva %d, ", si.generation, si.slot); print_size(si.bytes); kprintf("\n");
     kprintf("  yuva kapasitesi  "); print_size(si.slot_bytes); kprintf("\n");
@@ -676,7 +683,7 @@ static void cmd_fat(int argc, char **argv) {
     const struct disk_info *d = disk_get_n(fi.disk);
     console_set_color(COLOR_PROMPT); kprintf("FAT32 birimi (/fat)\n"); console_set_color(COLOR_TEXT);
     kprintf("  etiket      %s%s\n", fi.label[0] ? fi.label : "(yok)", fi.read_only ? "  [salt okunur: gerçek disk]" : "");
-    kprintf("  disk        %s (AHCI port %d)\n", d->model, d->port);
+    kprintf("  disk        %s (%s %d)\n", d->model, d->bus, d->port);
     kprintf("  boyut       "); print_size((uint64_t)fi.clusters * fi.cluster_bytes);
     kprintf("  (%u bayt küme)\n", fi.cluster_bytes);
     kprintf("  kullanılan  "); print_size(fi.used_clusters * fi.cluster_bytes); kprintf("\n");

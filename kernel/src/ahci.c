@@ -86,7 +86,8 @@ struct ahci_disk {
 };
 
 static volatile uint8_t *abar;
-static struct ahci_disk disks[MAX_DISKS];
+#define AHCI_MAX_DISKS 4
+static struct ahci_disk disks[AHCI_MAX_DISKS];
 static int disk_count;
 static struct ahci_disk *cur;            // setup/run_command'ın çalıştığı disk
 static struct rmutex ahci_mutex;         // tüm aktarımlar tek kilit altında (cur ortak)
@@ -222,18 +223,21 @@ static bool setup_port(int p) {
     info.model[n] = '\0';
     info.port = p;
     info.present = true;
+    info.bus = "SATA";
     cur->info = info;
     disk_count++;
     return true;
 }
 
-bool ahci_init(void) {
+static bool ahci_rw(int dn, uint64_t lba, uint32_t count, void *buf, bool write);
+
+int ahci_init(void) {
     const struct pci_device *d = pci_find_class(0x01, 0x06, 0x01);
-    if (!d) return false;
+    if (!d) return 0;
     pci_enable_bus_master(d);
     uint64_t bar5 = pci_read32(d, 0x24) & ~0xFULL;
     abar = vmm_map_mmio(bar5, 0x1100);
-    if (!abar) return false;
+    if (!abar) return 0;
     hba_write(HBA_GHC, hba_read(HBA_GHC) | GHC_AE);   // AHCI modunu aç
 
     uint32_t pi = hba_read(HBA_PI);
@@ -261,17 +265,13 @@ bool ahci_init(void) {
             task_yield();
         // DET=3: cihaz bağlı ve iletişim kurulmuş. İmza henüz yoksa (FIS alımı kapalıydı) setup_port
         // FRE'yi açıp yeniden ister; CD-ROM gibi SATA disk olmayanları orada atlar.
-        if ((ssts & 0xF) == 3 && (sig == SIG_SATA || sig == 0xFFFFFFFF) && disk_count < MAX_DISKS) setup_port(p);
+        if ((ssts & 0xF) == 3 && (sig == SIG_SATA || sig == 0xFFFFFFFF) && disk_count < AHCI_MAX_DISKS) setup_port(p);
     }
-    return disk_count > 0;
+    for (int i = 0; i < disk_count; i++) disk_register(&disks[i].info, ahci_rw, i);
+    return disk_count;
 }
 
-static struct disk_info no_disk;
-const struct disk_info *disk_get(void) { return disk_get_n(0); }
-const struct disk_info *disk_get_n(int n) { return n >= 0 && n < disk_count ? &disks[n].info : &no_disk; }
-int disk_total(void) { return disk_count; }
-
-static bool transfer(int dn, uint64_t lba, uint32_t count, void *buf, bool write) {
+static bool ahci_rw(int dn, uint64_t lba, uint32_t count, void *buf, bool write) {
     if (dn < 0 || dn >= disk_count || lba + count > disks[dn].info.sectors) return false;
     struct ahci_disk *d = &disks[dn];
     rmutex_lock(&ahci_mutex);
@@ -295,11 +295,6 @@ static bool transfer(int dn, uint64_t lba, uint32_t count, void *buf, bool write
     rmutex_unlock(&ahci_mutex);
     return ok;
 }
-
-bool disk_read(uint64_t lba, uint32_t count, void *buf) { return transfer(0, lba, count, buf, false); }
-bool disk_write(uint64_t lba, uint32_t count, const void *buf) { return transfer(0, lba, count, (void *)buf, true); }
-bool disk_read_n(int n, uint64_t lba, uint32_t count, void *buf) { return transfer(n, lba, count, buf, false); }
-bool disk_write_n(int n, uint64_t lba, uint32_t count, const void *buf) { return transfer(n, lba, count, (void *)buf, true); }
 
 // Tanı: disk bulunamazsa denetleyicinin ham durumu (gerçek donanımda sorun gidermek için)
 void ahci_debug(void (*out)(const char *line)) {
