@@ -3,6 +3,7 @@
 #include "mm.h"
 #include "irq.h"
 #include "net.h"
+#include "uwin.h"
 
 struct pipe {
     uint8_t buf[PIPE_SIZE];
@@ -51,6 +52,7 @@ int handle_close(struct task *t, int h) {
     struct handle e = t->handles[h];
     t->handles[h].type = H_NONE;
     if (e.type == H_TCP) tcp_close(e.obj);
+    else if (e.type == H_WINDOW) uwin_destroy(e.obj);
     else pipe_release(e.obj, e.type);
     if (t->stdin_h == h) t->stdin_h = -1;
     if (t->stdout_h == h) t->stdout_h = -1;

@@ -18,6 +18,7 @@
 #include "shell.h"
 #include "irq.h"
 #include "handle.h"
+#include "uwin.h"
 #include "net.h"
 
 #define EFAULT  -14   // geçersiz işaretçi
@@ -110,7 +111,9 @@ static int64_t sys_read_key(void) {
         check_killed();
         if (keyboard_has_key()) {
             if (ui_terminal_focused()) break;
-            keyboard_getkey();          // terminal küçültülmüş: tuş kimseye gitmez
+            // Öndeki pencere bir programınsa tuşlar ona aittir: UI görevi yönlendirir, dokunma.
+            // Değilse (terminal küçültülmüş) tuş kimseye gitmez.
+            if (!uwin_focused_takes_keys()) keyboard_getkey();
         }
         if (timer_ticks() >= next_blink) {
             on = !on;
@@ -536,6 +539,37 @@ static int64_t sys_random(uint64_t ubuf, uint64_t len) {
     return hw ? 1 : 0;
 }
 
+// ---- pencereler ----------------------------------------------------------------
+
+static int64_t sys_win_create(uint64_t w, uint64_t h, uint64_t utitle) {
+    char title[40];
+    if (!copy_user_string(utitle, title, sizeof title)) return EFAULT;
+    struct uwin *u = uwin_create(task_current(), (int64_t)w, (int64_t)h, title);
+    if (!u) return EINVAL;
+    int hd = handle_alloc(task_current(), H_WINDOW, u);
+    if (hd < 0) uwin_destroy(u);
+    return hd;
+}
+
+static int64_t sys_win_draw(uint64_t h, uint64_t upx, uint64_t w, uint64_t hh) {
+    struct handle *e = handle_get(task_current(), (int)h, H_WINDOW);
+    if (!e) return EBADF;
+    if (w > 1200 || hh > 740 || !vmm_user_ok(upx, w * hh * 4, false)) return EFAULT;
+    return uwin_draw(e->obj, (const uint32_t *)upx, (int64_t)w, (int64_t)hh) ? 0 : EINVAL;
+}
+
+static int64_t sys_win_event(uint64_t h, uint64_t uev, uint64_t timeout) {
+    struct handle *e = handle_get(task_current(), (int)h, H_WINDOW);
+    if (!e) return EBADF;
+    if (!vmm_user_ok(uev, sizeof(struct uwin_event), true)) return EFAULT;
+    if (timeout > 60000) timeout = 60000;
+    struct uwin_event ev;
+    int r = uwin_next_event(e->obj, &ev, timeout);
+    if (r) *(struct uwin_event *)uev = ev;
+    check_killed();
+    return r;
+}
+
 void syscall_dispatch(struct interrupt_frame *f) {
     // Sistem çağrısı sırasında kesmeler açık olsun: uzun işlerde (dosya, uyku) sistem akmaya devam etsin
     __asm__ volatile ("sti");
@@ -577,6 +611,9 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_CTRL_C:     r = keyboard_take_ctrl_c(); break;
     case SYS_NETINFO:    r = sys_netinfo(f->rdi); break;
     case SYS_RANDOM:     r = sys_random(f->rdi, f->rsi); break;
+    case SYS_WIN_CREATE: r = sys_win_create(f->rdi, f->rsi, f->rdx); break;
+    case SYS_WIN_DRAW:   r = sys_win_draw(f->rdi, f->rsi, f->rdx, f->r10); break;
+    case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

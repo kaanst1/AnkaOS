@@ -14,6 +14,7 @@
 #include "sched.h"
 #include "irq.h"
 #include "smp.h"
+#include "uwin.h"
 
 #define COLOR_SKY_TOP    0x1B1F3B
 #define COLOR_SKY_BOTTOM 0xE85D04
@@ -280,7 +281,7 @@ bool ui_init(void) {
 
 // Klavye, girdi kabul eden en üstteki pencereye gider. Sistem/Hakkında girdi almadığı için
 // şimdilik bu her zaman terminal (görünürse); küçültülmüşse tuşlar hiçbir yere gitmez.
-bool ui_terminal_focused(void) { return term_win && term_win->visible; }
+bool ui_terminal_focused(void) { return term_win && term_win->visible && !uwin_focused_takes_keys(); }
 
 bool ui_mouse_init(void) {
     mouse_ok = mouse_init(gfx_width(), gfx_height());
@@ -291,6 +292,7 @@ void ui_poll(void) {
     gui_lock();
     struct mouse_state m;
     if (mouse_ok && mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
+    uwin_route_keys();          // öndeki pencere bir programınsa tuşlar ona
 
     uint64_t now = timer_ticks();
     if (now >= next_clock_check) {
@@ -310,7 +312,7 @@ void ui_task(void *arg) {
     (void)arg;
     for (;;) {
         ui_poll();
-        task_sleep_ms(10);
+        task_sleep_ms(5);
     }
 }
 

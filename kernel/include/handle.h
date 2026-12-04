@@ -12,7 +12,7 @@
 #define EPIPE  -32     // okuyan kalmadı
 #define EBADF  -9      // geçersiz handle
 
-enum handle_type { H_NONE, H_TCP, H_PIPE_R, H_PIPE_W };
+enum handle_type { H_NONE, H_TCP, H_PIPE_R, H_PIPE_W, H_WINDOW };
 
 struct pipe;
 struct handle { enum handle_type type; void *obj; };

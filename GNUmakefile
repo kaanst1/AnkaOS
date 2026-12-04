@@ -117,7 +117,16 @@ build/user/ta.h: vendor/bearssl/build/brssl
 
 build/user/tls.o: user/lib/tls.c build/user/ta.h vendor/bearssl/inc/bearssl.h
 	$(CC) $(USER_TLS_CFLAGS) -c $< -o $@
-build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o
+build/user/gfx.o: user/lib/gfx.c
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/font.o: kernel/src/font.c          # kernel ile ortak font
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/font_data.o: kernel/src/font_data.c
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o build/user/gfx.o build/user/font.o build/user/font_data.o
 	$(AR) rcs $@ $^
 
 USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))

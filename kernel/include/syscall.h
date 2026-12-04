@@ -40,6 +40,9 @@
 #define SYS_CTRL_C      33  // () -> Ctrl+C basıldıysa 1 (bayrağı temizler)
 #define SYS_NETINFO     34  // (struct anka_netinfo *)
 #define SYS_RANDOM      35  // (tampon, uzunluk) -> 1: donanım (RDRAND), 0: yedek kaynak
+#define SYS_WIN_CREATE  36  // (genişlik, yükseklik, başlık) -> handle
+#define SYS_WIN_DRAW    37  // (handle, pikseller 0xRRGGBB, genişlik, yükseklik)
+#define SYS_WIN_EVENT   38  // (handle, struct uwin_event *, bekleme_ms) -> 1 olay / 0 yok
 
 #define SYSCALL_VECTOR 0x80
 

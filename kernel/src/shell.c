@@ -25,6 +25,7 @@
 #include "net.h"
 #include "fat.h"
 #include "smp.h"
+#include "uwin.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -1095,7 +1096,7 @@ static uint32_t wait_key(void) {
     for (;;) {
         if (keyboard_has_key()) {
             if (ui_terminal_focused()) break;
-            keyboard_getkey(); // odak başka pencerede: tuş terminale gitmez
+            if (!uwin_focused_takes_keys()) keyboard_getkey(); // program penceresinin tuşlarına dokunma
         }
         if (timer_ticks() >= next_blink) {
             on = !on;

@@ -38,6 +38,7 @@ static bool composing;
 static int64_t mouse_x, mouse_y;
 static uint8_t mouse_buttons;
 static struct window *dragging;
+static struct window *pressed;      // içerik alanına basılan pencere (bırakılana kadar sürükleme olayları ona)
 static int64_t drag_dx, drag_dy;
 static void (*topbar_handler)(int64_t x);
 static void (*change_handler)(void);
@@ -103,6 +104,7 @@ static struct window *top_visible(void) {
 }
 
 bool wm_is_focused(const struct window *w) { return w && w == top_visible(); }
+struct window *wm_focused(void) { return top_visible(); }
 
 static void draw_window(struct surface *s, struct window *w, bool active) {
     surf_shade(s, w->x + SHADOW, w->y + SHADOW, w->w, w->h, 70);             // yumuşak gölge
@@ -201,6 +203,7 @@ struct window *wm_create(const char *title, int64_t x, int64_t y, int64_t cw, in
 
 void wm_destroy(struct window *w) {
     if (dragging == w) dragging = NULL;
+    if (pressed == w) pressed = NULL;
     z_remove(w);
     wm_invalidate(outer_rect(w));
     surface_destroy(w->client);
@@ -315,6 +318,9 @@ static void click(int64_t x, int64_t y) {
                 drag_dx = x - w->x;
                 drag_dy = y - w->y;
             }
+        } else if (w->on_mouse) {                   // içerik alanı: uygulamaya ilet
+            pressed = w;
+            w->on_mouse(w, x - w->x - 1, y - w->y - WM_TITLE_H, mouse_buttons, 0);
         }
         return;
     }
@@ -332,7 +338,14 @@ void wm_mouse(int64_t x, int64_t y, uint8_t buttons) {
     mouse_buttons = buttons;
 
     if (left && !was_left) click(x, y);
-    else if (!left) dragging = NULL;
+    else if (!left) {
+        dragging = NULL;
+        if (pressed && was_left && pressed->on_mouse)
+            pressed->on_mouse(pressed, x - pressed->x - 1, y - pressed->y - WM_TITLE_H, buttons, 1);
+        pressed = NULL;
+    } else if (pressed && pressed->on_mouse) {
+        pressed->on_mouse(pressed, x - pressed->x - 1, y - pressed->y - WM_TITLE_H, buttons, 2);
+    }
 
     if (dragging) move_window(dragging, x - drag_dx, y - drag_dy);
 }

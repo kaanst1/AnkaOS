@@ -42,6 +42,9 @@
 #define SYS_CTRL_C      33
 #define SYS_NETINFO     34
 #define SYS_RANDOM      35
+#define SYS_WIN_CREATE  36
+#define SYS_WIN_DRAW    37
+#define SYS_WIN_EVENT   38
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -198,6 +201,26 @@ int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int snprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 uint32_t rand(void);
 void srand(uint32_t seed);
+
+// ---- Pencereler ve çizim ----
+#define EV_KEY   1      // a = Unicode tuş (TUS_* özel tuşlar dahil)
+#define EV_DOWN  2      // fare düğmesine basıldı: a = x, b = y (içerik alanına göre), c = düğmeler
+#define EV_UP    3
+#define EV_MOVE  4      // basılıyken sürükleme
+#define EV_CLOSE 5      // pencerenin kapat düğmesi
+struct win_event { uint32_t type; int32_t a, b, c; };
+
+int win_create(int w, int h, const char *title);                  // handle ya da < 0
+int win_draw(int win, const uint32_t *pixels, int w, int h);      // pikseller 0xRRGGBB
+int win_event(int win, struct win_event *ev, uint32_t timeout_ms); // 1 olay, 0 yok
+
+// Program belleğinde çizim tuvali
+struct canvas { uint32_t *px; int w, h; };
+bool cv_init(struct canvas *c, int w, int h);
+void cv_fill(struct canvas *c, int x, int y, int w, int h, uint32_t color);
+void cv_disc(struct canvas *c, int cx, int cy, int r, uint32_t color);
+int cv_text(struct canvas *c, int x, int y, const char *utf8, uint32_t color, int scale);  // genişlik
+int cv_text_width(const char *utf8, int scale);
 
 // Renkler
 #define RENK_NORMAL  0xE0DED4

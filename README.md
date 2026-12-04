@@ -47,6 +47,13 @@ yapar, programları ön planda ya da sonuna `&` koyarak arka planda çalıştır
 geçmiş, tırnaklı argümanlar (`echo "iki kelime" > dosya`). Kernel'e özgü komutlar (`mark`, `disk`,
 `demo`, `open`, `mem`, `kapat`...) `kcmd` sistem çağrısıyla kernel'de çalışır.
 
+**Oyun ve uygulamalar:** Programlar kendi penceresini açıp çizebilir (pencere sistem çağrıları; öndeki
+pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları gelir).
+- `ucus`: **Anka Uçuşu** — yukarı/aşağı ok (W/S) ile ankayı yönet, mavi kıvılcımları topla, kırmızı
+  meteorlardan kaç; zamanla hızlanır, rekor `/ev/ucus_rekor.txt`'de saklanır.
+- `cizim`: fareyle boyama; renkler (1-8), fırça (+/-), Temizle, Kaydet (`/ev/cizim.ppm`).
+Kabukta `ucus &` gibi arka planda başlatılabilir.
+
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
 `komut > dosya`, `komut >> dosya`. Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar,
 renklendirir), `buyuk` (Türkçe kurallarıyla büyük harf), `sirala [-r]`, `bas [n]`, `yaz dosya [-a]`.
@@ -161,6 +168,8 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/handle.c` | Programların handle tablosu: TCP bağlantıları ve pipe uçları |
 | `kernel/src/syscall.c` | Sistem çağrıları (`int 0x80`), kullanıcı işaretçisi doğrulama |
 | `kernel/src/format.c` | printf biçimlendirici (kernel ve kullanıcı kütüphanesi ortak) |
+| `kernel/src/uwin.c` | Programların pencereleri: çizim, tuş/fare/kapatma olay kuyruğu |
+| `user/lib/gfx.c` | Kullanıcı tarafı pencere ve çizim (tuval, daire, metin; font kernel ile ortak) |
 | `user/lib/tls.c` | TLS istemcisi: BearSSL'i TCP sistem çağrılarına bağlar |
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
 | `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
@@ -187,6 +196,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
+- [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek (ilk aşama): AP'ler, IPI, paralel hesaplama (`cekirdek test`)
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
