@@ -20,9 +20,11 @@ FAT_DISK := anka-fat.img
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
 # Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
 # -cpu qemu64,+rdrand: TLS anahtarları için donanım rastgele sayı üreteci
+# qemu-xhci + usb-kbd/usb-mouse: klavye ve fare USB üzerinden gelir (PS/2 yedekte kalır)
 QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -boot d -rtc base=localtime -cpu qemu64,+rdrand -smp 4 -accel tcg,thread=multi \
               -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0 \
-              -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1
+              -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1 \
+              -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0
 
 CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -pipe \
           -ffreestanding -fno-stack-protector -fno-stack-check \

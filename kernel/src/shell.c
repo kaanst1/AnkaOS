@@ -26,6 +26,7 @@
 #include "fat.h"
 #include "smp.h"
 #include "uwin.h"
+#include "usb.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -648,6 +649,21 @@ static void cmd_disk(int argc, char **argv) {
     kprintf("  durum            %s\n", si.dirty ? "kaydedilmemiş değişiklik var" : "diskle aynı");
 }
 
+static void cmd_usb(int argc, char **argv) {
+    (void)argc; (void)argv;
+    struct usb_dev_info d[16];
+    int n = usb_list(d, 16);
+    if (!n) { kprintf("Takılı USB aygıtı yok (ya da xHCI denetleyici bulunamadı)\n"); return; }
+    for (int i = 0; i < n; i++)
+        kprintf("  denetleyici %d, port %d: %04x:%04x  %s  %s\n", d[i].controller, d[i].port,
+                d[i].vendor, d[i].product, d[i].speed,
+                d[i].keyboard && d[i].mouse ? "klavye + fare" : d[i].keyboard ? "klavye" :
+                d[i].mouse ? "fare" : d[i].hub ? "hub" : "sürücüsü yok");
+    uint64_t k, m;
+    usb_stats(&k, &m);
+    kprintf("  raporlar: klavye %lu, fare %lu\n", k, m);
+}
+
 static void cmd_fat(int argc, char **argv) {
     struct fat_info fi;
     fat_get_info(&fi);
@@ -962,6 +978,7 @@ static const struct command commands[] = {
     { "lspci",   "PCI cihazları",                      cmd_lspci },
     { "cekirdek","işlemciler: cekirdek [test [sınır]]", cmd_cekirdek },
     { "fat",     "FAT32 disk (/fat): fat [yaz]",       cmd_fat },
+    { "usb",     "takılı USB aygıtları",               cmd_usb },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },
     { "dns",     "alan adı çöz: dns alan_adı",         cmd_dns },

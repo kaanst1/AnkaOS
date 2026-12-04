@@ -283,6 +283,8 @@ bool ui_init(void) {
 // şimdilik bu her zaman terminal (görünürse); küçültülmüşse tuşlar hiçbir yere gitmez.
 bool ui_terminal_focused(void) { return term_win && term_win->visible && !uwin_focused_takes_keys(); }
 
+void ui_mouse_present(void) { mouse_ok = true; }   // USB fare bulununca
+
 bool ui_mouse_init(void) {
     mouse_ok = mouse_init(gfx_width(), gfx_height());
     return mouse_ok;
@@ -291,7 +293,7 @@ bool ui_mouse_init(void) {
 void ui_poll(void) {
     gui_lock();
     struct mouse_state m;
-    if (mouse_ok && mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
+    if (mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
     uwin_route_keys();          // öndeki pencere bir programınsa tuşlar ona
 
     uint64_t now = timer_ticks();

@@ -122,3 +122,18 @@ void mouse_debug(uint64_t *seen, uint64_t *dropped, uint64_t *packets) {
     *dropped = bytes_dropped;
     *packets = packets_ok;
 }
+
+// USB fare: göreli hareket (dy ekranda aşağı pozitif) ve düğmeler
+void mouse_inject(int dx, int dy, uint8_t buttons) {
+    uint64_t f = irq_save();
+    int64_t nx = mx + dx, ny = my + dy;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx > max_x) nx = max_x;
+    if (ny > max_y) ny = max_y;
+    mx = nx;
+    my = ny;
+    mbuttons = buttons & 0x07;
+    changed = true;
+    irq_restore(f);
+}

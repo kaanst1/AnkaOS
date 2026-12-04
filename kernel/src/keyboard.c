@@ -108,10 +108,8 @@ static void handle_extended(uint8_t code, bool released) {
     }
 }
 
-static void keyboard_irq(struct interrupt_frame *frame) {
-    (void)frame;
-    uint8_t sc = inb(KBD_DATA);
-
+// Tek bir scancode baytını işler (PS/2 kesmesi ve USB sürücüsü ortak kullanır)
+static void handle_scancode(uint8_t sc) {
     if (sc == 0xE0) { extended = true; return; }
 
     bool released = sc & 0x80;
@@ -154,6 +152,19 @@ static void keyboard_irq(struct interrupt_frame *frame) {
     bool shift = shift_l || shift_r;
     bool upper = is_letter(base) ? (shift != caps) : shift;
     push_key(upper ? shifted[code] : base);
+}
+
+static void keyboard_irq(struct interrupt_frame *frame) {
+    (void)frame;
+    handle_scancode(inb(KBD_DATA));
+}
+
+// USB klavye sürücüsü tuşları PS/2 scancode'larına çevirip buradan verir (E0 öneki dahil).
+// Kesmeler kısa süre kapatılır: PS/2 kesmesi araya girip E0 durumunu bozmasın.
+void keyboard_inject_scancode(uint8_t sc) {
+    uint64_t f = irq_save();
+    handle_scancode(sc);
+    irq_restore(f);
 }
 
 void keyboard_init(void) {

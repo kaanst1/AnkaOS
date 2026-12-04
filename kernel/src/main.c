@@ -24,6 +24,7 @@
 #include "store.h"
 #include "fat.h"
 #include "smp.h"
+#include "usb.h"
 #include "process.h"
 #include "net.h"
 
@@ -283,7 +284,8 @@ void kmain(void) {
 
     ai_init();
 
-    storage_init();
+    storage_init();      // PCI taraması burada yapılır
+    if (!usb_init()) klog_warn("USB (xHCI) denetleyici bulunamadı");
 
     if (net_init()) {
         char ip[16], gw[16];

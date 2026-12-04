@@ -15,3 +15,4 @@ bool mouse_init(uint32_t screen_w, uint32_t screen_h); // fare yoksa false
 // Son okumadan beri değişiklik varsa true döner ve durumu doldurur.
 bool mouse_poll(struct mouse_state *out);
 void mouse_debug(uint64_t *seen, uint64_t *dropped, uint64_t *packets);
+void mouse_inject(int dx, int dy, uint8_t buttons);   // USB fare

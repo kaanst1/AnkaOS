@@ -127,8 +127,9 @@ Sonra bilgisayarda açılış menüsünden (genelde F12/F8/Esc) USB'yi seç. **S
 (Limine imzasız).
 
 **Beklentiler (dürüstçe):** Ekran (UEFI GOP/VBE), zamanlayıcı, çok çekirdek ve bellek büyük ihtimalle
-çalışır. AnkaOS'ta USB sürücüsü yok: klavye/fare sadece firmware PS/2 taklidi yaparsa çalışır (birçok
-dizüstünün dahili klavyesi yapar; UEFI modunda USB klavyeler genelde çalışmaz). Disk sadece SATA/AHCI
+çalışır. USB klavye/fare kendi xHCI sürücüsüyle çalışır (doğrudan ya da USB 2 hub arkasında; `usb` komutu
+takılı aygıtları gösterir); dizüstülerin dahili PS/2 klavyesi de çalışır. Eski (xHCI'si olmayan, ~2012
+öncesi) bilgisayarlarda USB klavye sadece firmware PS/2 taklidi yaparsa çalışır. Disk sadece SATA/AHCI
 (NVMe SSD'ler görünmez), ağ sadece Intel e1000/e1000e kartlarla çalışır. Sorun olursa `disk` komutu
 AHCI denetleyicisinin ham durumunu gösterir.
 
@@ -155,6 +156,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/wm.c` | Pencere yöneticisi + compositor: z-sırası, kirli bölgeler, arka tampon, fare olayları |
 | `kernel/src/ui.c` | Masaüstü: duvar kağıdı, üst çubuk (uygulama düğmeleri + saat), Terminal/Sistem/Hakkında |
 | `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
+| `kernel/src/xhci.c` | USB: xHCI denetleyici, aygıt sayımı, hub'lar, tak-çıkar, HID klavye/fare (boot protokolü) |
 | `kernel/src/rtc.c` | CMOS gerçek zamanlı saat |
 | `kernel/src/pmm.c` | Fiziksel bellek: Limine bellek haritası + bitmap, 4 KiB sayfalar |
 | `kernel/src/vmm.c` | Sanal bellek: 4 seviyeli sayfa tabloları, map/unmap/translate |
@@ -197,6 +199,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] USB: xHCI sürücüsü, USB klavye/fare (yazılımla tuş tekrarı), USB 2 hub'ları, tak-çıkar (`usb`)
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek (ilk aşama): AP'ler, IPI, paralel hesaplama (`cekirdek test`)
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)

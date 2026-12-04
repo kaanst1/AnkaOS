@@ -2,13 +2,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ANKAOS_VERSION "0.15"
+#define ANKAOS_VERSION "0.16"
 
 #define UI_COLOR_ANKA 0xF48C06
 #define UI_COLOR_TEXT 0xE0DED4
 
 bool ui_init(void);             // masaüstü + pencere yöneticisi + terminal penceresi (konsolu da başlatır)
 bool ui_mouse_init(void);       // fare yoksa false
+void ui_mouse_present(void);    // USB fare takıldı (sistem monitörü için)
 void ui_poll(void);             // boşta döngülerden çağrılır: fare, saat, canlı pencereler
 bool ui_terminal_focused(void); // klavye girdisi terminale mi gidiyor? (terminal görünürse evet)
 bool ui_open(const char *app);  // "terminal", "sistem", "hakkinda"

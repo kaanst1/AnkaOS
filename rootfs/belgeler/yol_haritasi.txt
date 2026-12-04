@@ -19,3 +19,4 @@ AnkaOS yol haritası
 [x] Çok çekirdek (ilk aşama: paralel hesaplama)
 [x] USB'den gerçek bilgisayarda açılışa hazırlık (UEFI, disk koruması)
 [x] Programlar için pencereler, oyun (ucus) ve çizim (cizim)
+[x] USB klavye ve fare (xHCI, hub, tak-çıkar)
