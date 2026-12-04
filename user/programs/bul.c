@@ -26,7 +26,7 @@ static void flush_line(const char *needle) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("Kullanım: komut | bul metin\n"); return 1; }
+    if (argc < 2) { eprintf("Kullanım: komut | bul metin\n"); return 1; }
     cap = 4096;
     line = malloc(cap);
     char buf[1024];

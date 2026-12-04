@@ -136,6 +136,7 @@ void isr_handler(struct interrupt_frame *f) {
     if (f->vector == IPI_VECTOR) { lapic_eoi(); sched_tick(f); return; }
     if (f->vector == IRQ_SPURIOUS_VECTOR) return;
     if (f->vector == IRQ_BASE_VECTOR + IRQ_TIMER) { irq_dispatch(f); return; }
+    if (f->vector == SYSCALL_VECTOR && syscall_lockfree(f)) return;
     bool from_user = (f->cs & 3) == 3;
     bool took = !bkl_mine();
     if (took) bkl_lock();

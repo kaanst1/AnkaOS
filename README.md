@@ -74,6 +74,8 @@ renklendirir), `buyuk` (Türkçe kurallarıyla büyük harf), `sirala [-r]`, `ba
 değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Ağ programları (soket sistem çağrılarıyla): `getir http(s)://... [dosya]`, `hava [şehir]` (https). Örnekler: `merhaba`, `bilgi`, `sayac`,
 `tahmin`, `not`, `hata oku|yaz|null|cli|syscall|sonsuz` (kasıtlı kural ihlalleri). Yeni program yazmak
 için `user/programs/` altına bir `.c` dosyası ekle (`#include "anka.h"`); `make` onu `/bin`'e koyar.
+Hata mesajları için `eprintf()` kullan: standart hataya gider, çıktı `|` ya da `>` ile yönlendirilmiş olsa
+da ekranda görünür.
 
 **Çok çekirdek:** QEMU 4 sanal çekirdekle (her biri ayrı Mac thread'inde, MTTCG) çalışır. Kullanıcı
 programları tüm çekirdeklerde aynı anda çalışır; kernel kodu bir "büyük çekirdek kilidi" (BKL) altında
@@ -82,7 +84,8 @@ tek çekirdek için yazılmış sürücüler güvende kalır. Her çekirdeğin k
 zaman dilimleri için BSP her tick'te diğerlerine IPI yollar. Denemek için:
 `coklu 4 yuk 20000000` (dört kopya aynı anda; tek kopyaya göre ~3.2 kat iş), `cekirdek` (son 1 sn'de
 çekirdek başına doluluk), `cekirdek test` (kernel içi paralel hesaplama). Kernel görevleri (sürücüler,
-arayüz) ilk çekirdekte kalır.
+arayüz) ilk çekirdekte kalır. Ortak yapılara dokunmayan sık sistem çağrıları (zaman, pid, tuş var mı)
+kilitsiz cevaplanır: dört çekirdek aynı anda çağırınca 5 kat daha hızlı (`coklu 4 yuk s 200000`).
 
 **Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
 pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
@@ -218,6 +221,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları
 - [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)
 - [x] Ses: Intel HDA, karıştırıcı, `ses_ton`/`ses_pcm`, `piyano`, WAV çalar (`cal`), oyunda efektler
 - [x] Uygulamalar: metin düzenleyici (`duzenle`), dosya yöneticisi (`dosyalar`), hesap makinesi (`hesap`), üst çubuktan başlatma

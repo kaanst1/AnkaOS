@@ -9,13 +9,13 @@ static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("Kullanım: cal <dosya.wav>\n"); return 1; }
-    if (!ses_var()) { printf("cal: ses kartı yok\n"); return 1; }
+    if (argc < 2) { eprintf("Kullanım: cal <dosya.wav>\n"); return 1; }
+    if (!ses_var()) { eprintf("cal: ses kartı yok\n"); return 1; }
     uint8_t *buf = malloc(MAX_WAV);
-    if (!buf) { printf("cal: bellek yetersiz\n"); return 1; }
+    if (!buf) { eprintf("cal: bellek yetersiz\n"); return 1; }
     long n = file_read(argv[1], buf, MAX_WAV);
-    if (n < 0) { printf("cal: %s okunamadı\n", argv[1]); return 1; }
-    if (n < 12 || memcmp(buf, "RIFF", 4) || memcmp(buf + 8, "WAVE", 4)) { printf("cal: WAV dosyası değil\n"); return 1; }
+    if (n < 0) { eprintf("cal: %s okunamadı\n", argv[1]); return 1; }
+    if (n < 12 || memcmp(buf, "RIFF", 4) || memcmp(buf + 8, "WAVE", 4)) { eprintf("cal: WAV dosyası değil\n"); return 1; }
 
     int fmt = 0, ch = 0, bits = 0;
     uint32_t rate = 0, data_len = 0;
@@ -33,8 +33,8 @@ int main(int argc, char **argv) {
         }
         off += 8 + len + (len & 1);
     }
-    if (!data || fmt != 1) { printf("cal: desteklenmeyen biçim (sadece sıkıştırılmamış PCM)\n"); return 1; }
-    if ((bits != 8 && bits != 16) || (ch != 1 && ch != 2)) { printf("cal: %d bit %d kanal desteklenmiyor\n", bits, ch); return 1; }
+    if (!data || fmt != 1) { eprintf("cal: desteklenmeyen biçim (sadece sıkıştırılmamış PCM)\n"); return 1; }
+    if ((bits != 8 && bits != 16) || (ch != 1 && ch != 2)) { eprintf("cal: %d bit %d kanal desteklenmiyor\n", bits, ch); return 1; }
 
     uint32_t frame = (uint32_t)(bits / 8 * ch);
     uint32_t total_ms = (uint32_t)((uint64_t)data_len / frame * 1000 / rate);
@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
             uint32_t len = data_len - pos < chunk ? data_len - pos : chunk;
             len -= len % frame;
             if (!len) { pos = data_len; continue; }
-            if (ses_pcm(data + pos, len, (int)rate, bits, ch, 90) < 0) { printf("cal: ses kartı reddetti\n"); return 1; }
+            if (ses_pcm(data + pos, len, (int)rate, bits, ch, 90) < 0) { eprintf("cal: ses kartı reddetti\n"); return 1; }
             pos += len;
             uint32_t done_ms = (uint32_t)((uint64_t)pos / frame * 1000 / rate);
             printf("\r  %u.%u / %u.%u sn", done_ms / 1000, done_ms % 1000 / 100, total_ms / 1000, total_ms % 1000 / 100);

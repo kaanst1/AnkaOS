@@ -9,6 +9,7 @@ long write(const char *s, size_t len) {
     if (r == E_BORU && !anka_ignore_epipe) exit(141);    // okuyan yok: Unix'teki SIGPIPE gibi çık
     return r;
 }
+long write_err(const char *s, size_t len) { return syscall3(SYS_WRITE, (long)s, (long)len, 2); }
 uint32_t read_key(void) { return (uint32_t)syscall0(SYS_READ_KEY); }
 bool key_ready(void) { return syscall0(SYS_KEY_READY) != 0; }
 void sleep_ms(uint64_t ms) { syscall1(SYS_SLEEP, (long)ms); }
@@ -221,6 +222,17 @@ int printf(const char *fmt, ...) {
     int n = kvsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     write(buf, strlen(buf));
+    return n;
+}
+
+// Standart hataya yazar: çıktı bir boruya/dosyaya yönlendirilmiş olsa da ekrana gider
+int eprintf(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = kvsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    write_err(buf, strlen(buf));
     return n;
 }
 

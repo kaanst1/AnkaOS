@@ -136,6 +136,7 @@ struct anka_netinfo {
 // Sistem çağrıları
 __attribute__((noreturn)) void exit(int code);
 long write(const char *s, size_t len);
+long write_err(const char *s, size_t len);                // standart hata (her zaman ekrana)
 uint32_t read_key(void);                  // Unicode tuş; bekler. Ctrl+C = 3
 bool key_ready(void);
 void sleep_ms(uint64_t ms);
@@ -215,6 +216,7 @@ void *memset(void *d, int c, size_t n);
 int atoi(const char *s);
 void puts(const char *s);                 // sonuna satır sonu ekler
 int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int eprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // standart hataya
 int snprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 uint32_t rand(void);
 void srand(uint32_t seed);

@@ -4,8 +4,8 @@
 int main(int argc, char **argv) {
     const char *city = argc > 1 ? argv[1] : "Istanbul";
     uint32_t ip;
-    if (net_lookup("wttr.in", &ip) != 0) { printf("hava: wttr.in çözülemedi (ağ var mı?)\n"); return 1; }
-    if (tls_open("wttr.in", ip, 443) < 0) { printf("hava: TLS: %s\n", tls_error()); return 1; }
+    if (net_lookup("wttr.in", &ip) != 0) { eprintf("hava: wttr.in çözülemedi (ağ var mı?)\n"); return 1; }
+    if (tls_open("wttr.in", ip, 443) < 0) { eprintf("hava: TLS: %s\n", tls_error()); return 1; }
     char req[512];
     // %l konum, %C durum, %t sıcaklık, %f hissedilen, %h nem (emoji içermeyen biçim)
     int rl = snprintf(req, sizeof req,
@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
     if (!body || atoi(resp + 9) != 200) {
         char *eol = strchr(resp, '\r');
         if (eol) *eol = '\0';
-        printf("hava: servis cevap vermedi (%s)\n", len ? resp : "bağlantı kapandı");
+        eprintf("hava: servis cevap vermedi (%s)\n", len ? resp : "bağlantı kapandı");
         return 1;
     }
     // "°" fontta yok: "°C" -> " derece"

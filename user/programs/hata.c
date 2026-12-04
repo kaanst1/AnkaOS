@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
         printf("Sonsuz döngüye giriyorum, sistem çağrısı da yapmıyorum. Ctrl+C ile durdur.\n");
         for (;;) __asm__ volatile ("" ::: "memory");   // derleyici döngüyü silmesin
     } else {
-        printf("Kullanım: hata oku|yaz|null|cli|syscall|sonsuz\n");
+        eprintf("Kullanım: hata oku|yaz|null|cli|syscall|sonsuz\n");
         return 1;
     }
     printf("Bu satıra hiç gelinmemeli!\n");

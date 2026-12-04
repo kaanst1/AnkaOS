@@ -6,11 +6,11 @@
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        printf("Kullanım: coklu <kopya sayısı> <program> [argümanlar...]\n");
+        eprintf("Kullanım: coklu <kopya sayısı> <program> [argümanlar...]\n");
         return 1;
     }
     int n = atoi(argv[1]);
-    if (n < 1 || n > MAX_KOPYA) { printf("coklu: kopya sayısı 1-%d olmalı\n", MAX_KOPYA); return 1; }
+    if (n < 1 || n > MAX_KOPYA) { eprintf("coklu: kopya sayısı 1-%d olmalı\n", MAX_KOPYA); return 1; }
     char path[64];
     if (argv[2][0] == '/') snprintf(path, sizeof path, "%s", argv[2]);
     else snprintf(path, sizeof path, "/bin/%s", argv[2]);
@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
     int started = 0;
     for (int i = 0; i < n; i++) {
         pids[i] = spawn(path, argv + 2, argc - 2);
-        if (pids[i] < 0) { printf("coklu: %s başlatılamadı\n", path); break; }
+        if (pids[i] < 0) { eprintf("coklu: %s başlatılamadı\n", path); break; }
         started++;
     }
     int failed = 0;
@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         if (code != 0) failed++;
     }
     set_color(RENK_SOLUK);
-    printf("coklu: %d kopya, toplam %lu ms%s\n", started, uptime_ms() - start, failed ? " (bazıları hata verdi)" : "");
+    eprintf("coklu: %d kopya, toplam %lu ms%s\n", started, uptime_ms() - start, failed ? " (bazıları hata verdi)" : "");
     set_color(RENK_NORMAL);
     return failed ? 2 : 0;
 }

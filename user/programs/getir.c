@@ -5,7 +5,7 @@
 #include "anka.h"
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("Kullanım: getir http(s)://adres[:port]/yol [dosya]\n"); return 1; }
+    if (argc < 2) { eprintf("Kullanım: getir http(s)://adres[:port]/yol [dosya]\n"); return 1; }
     const char *u = argv[1];
     bool tls = !strncmp(u, "https://", 8);
     if (tls) u += 8;
@@ -19,11 +19,11 @@ int main(int argc, char **argv) {
     const char *path = *u ? u : "/";
 
     uint32_t ip;
-    if (net_lookup(host, &ip) != 0) { printf("getir: %s çözülemedi (ağ var mı?)\n", host); return 1; }
+    if (net_lookup(host, &ip) != 0) { eprintf("getir: %s çözülemedi (ağ var mı?)\n", host); return 1; }
     int s = -1;
     uint64_t t0 = uptime_ms();
     if (tls) {
-        if (tls_open(host, ip, (uint16_t)port) < 0) { printf("getir: TLS: %s\n", tls_error()); return 1; }
+        if (tls_open(host, ip, (uint16_t)port) < 0) { eprintf("getir: TLS: %s\n", tls_error()); return 1; }
         // stderr olmadığı için bilgi satırı sadece dosyaya kaydederken (stdout boruda veri taşırken değil)
         if (argc >= 3) {
             set_color(RENK_SOLUK);
@@ -32,12 +32,12 @@ int main(int argc, char **argv) {
         }
     } else {
         s = tcp_connect(ip, (uint16_t)port, 5000);
-        if (s < 0) { printf("getir: %s:%d bağlanılamadı\n", host, port); return 1; }
+        if (s < 0) { eprintf("getir: %s:%d bağlanılamadı\n", host, port); return 1; }
     }
     char req[512];
     int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: curl/8 (AnkaOS getir)\r\n"
                       "Connection: close\r\n\r\n", path, host);
-    if ((tls ? tls_write(req, (size_t)rl) : tcp_send(s, req, (size_t)rl)) < 0) { printf("getir: istek gönderilemedi\n"); return 1; }
+    if ((tls ? tls_write(req, (size_t)rl) : tcp_send(s, req, (size_t)rl)) < 0) { eprintf("getir: istek gönderilemedi\n"); return 1; }
 
     size_t cap = 65536, len = 0;
     char *resp = malloc(cap);
@@ -47,20 +47,20 @@ int main(int argc, char **argv) {
         len += (size_t)n;
         if (cap - len < 4096) { cap *= 2; resp = realloc(resp, cap); }
     }
-    if (n < 0 && tls) printf("getir: TLS: %s\n", tls_error());
+    if (n < 0 && tls) eprintf("getir: TLS: %s\n", tls_error());
     if (tls) tls_close(); else close(s);
     resp[len] = '\0';
     char *body = NULL;
     for (size_t i = 0; i + 3 < len; i++)
         if (resp[i] == '\r' && resp[i + 1] == '\n' && resp[i + 2] == '\r' && resp[i + 3] == '\n') { body = resp + i + 4; break; }
-    if (!body) { printf("getir: geçersiz cevap\n"); return 1; }
+    if (!body) { eprintf("getir: geçersiz cevap\n"); return 1; }
     size_t blen = len - (size_t)(body - resp);
     char *eol = strchr(resp, '\r');
     if (eol) *eol = '\0';
     int status = atoi(resp + 9);
 
     if (argc >= 3) {
-        if (file_write(argv[2], body, blen, false) < 0) { printf("getir: %s yazılamadı\n", argv[2]); return 1; }
+        if (file_write(argv[2], body, blen, false) < 0) { eprintf("getir: %s yazılamadı\n", argv[2]); return 1; }
         set_color(RENK_SOLUK);
         printf("%s: %lu bayt, %lu ms -> %s\n", resp, blen, uptime_ms() - start, argv[2]);
         set_color(RENK_NORMAL);

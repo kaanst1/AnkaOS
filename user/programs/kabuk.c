@@ -184,7 +184,7 @@ static void cmd_ls(int argc, char **argv) {
 }
 
 static void cmd_cat(int argc, char **argv) {
-    if (argc < 2) { printf("Kullanım: cat dosya\n"); return; }
+    if (argc < 2) { eprintf("Kullanım: cat dosya\n"); return; }
     for (int i = 1; i < argc; i++) {
         struct anka_stat st;
         long r = stat(argv[i], &st);
@@ -216,13 +216,13 @@ static void cmd_echo(int argc, char **argv) {
     }
     out[n++] = '\n';
     if (redir < 0) { write(out, n); return; }
-    if (redir + 1 >= argc) { printf("Kullanım: echo metin > dosya\n"); return; }
+    if (redir + 1 >= argc) { eprintf("Kullanım: echo metin > dosya\n"); return; }
     long r = file_write(argv[redir + 1], out, n, argv[redir][1] == '>');
     if (r < 0) error("echo", argv[redir + 1], r);
 }
 
 static void cmd_cp(int argc, char **argv) {
-    if (argc != 3) { printf("Kullanım: cp kaynak hedef\n"); return; }
+    if (argc != 3) { eprintf("Kullanım: cp kaynak hedef\n"); return; }
     struct anka_stat st, dst;
     long r = stat(argv[1], &st);
     if (r == 0 && st.type) r = E_DIZIN;
@@ -446,7 +446,7 @@ static bool run_internal(int argc, char **argv) {
     else if (!strcmp(c, "mkdir") || !strcmp(c, "rm") || !strcmp(c, "touch")) {
         bool flag = argc > 1 && (!strcmp(argv[1], "-p") || !strcmp(argv[1], "-r"));
         int first = flag ? 2 : 1;
-        if (argc <= first) { printf("Kullanım: %s %syol\n", c, c[0] == 't' ? "" : "[-p|-r] "); return true; }
+        if (argc <= first) { eprintf("Kullanım: %s %syol\n", c, c[0] == 't' ? "" : "[-p|-r] "); return true; }
         for (int i = first; i < argc; i++) {
             long r = c[0] == 'm' ? mkdir(argv[i], flag)
                    : c[0] == 'r' ? unlink(argv[i], flag)
@@ -456,7 +456,7 @@ static bool run_internal(int argc, char **argv) {
     }
     else if (!strcmp(c, "ps")) cmd_ps();
     else if (!strcmp(c, "kill")) {
-        if (argc < 2) printf("Kullanım: kill <id>\n");
+        if (argc < 2) eprintf("Kullanım: kill <id>\n");
         else if (kill(atoi(argv[1])) < 0) printf("Görev #%s bulunamadı ya da sonlandırılamaz\n", argv[1]);
         else printf("Görev #%s'e durma sinyali gönderildi\n", argv[1]);
     }
@@ -486,7 +486,7 @@ static void run_pipeline(char **tok, int ntok) {
         stage_argv[n] = &tok[start];
         stage_argc[n++] = i - start;
         if (i < ntok && (tok[i] == op_out || tok[i] == op_app)) {
-            if (i + 2 != ntok) { printf("Kullanım: komut > dosya (dosya adı en sonda)\n"); return; }
+            if (i + 2 != ntok) { eprintf("Kullanım: komut > dosya (dosya adı en sonda)\n"); return; }
             yaz_argv[1] = tok[i + 1];
             yaz_argv[2] = tok[i] == op_app ? "-a" : NULL;
             stage_argv[n] = yaz_argv;

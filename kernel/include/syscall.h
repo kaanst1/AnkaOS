@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include "idt.h"
 
 // Sistem çağrısı numaraları (kullanıcı tarafı: user/include/anka.h ile aynı olmalı)
@@ -44,6 +45,8 @@
 #define SYS_WIN_DRAW    37  // (handle, pikseller 0xRRGGBB, genişlik, yükseklik)
 #define SYS_WIN_EVENT   38  // (handle, struct uwin_event *, bekleme_ms) -> 1 olay / 0 yok
 #define SYS_STDOUT_TTY  39  // () -> 1: çıktı ekrana gidiyor, 0: pipe/dosyaya yönlendirilmiş
+struct interrupt_frame;
+bool syscall_lockfree(struct interrupt_frame *f);   // kilitsiz yol (bkz. syscall.c)
 #define SYS_SOUND       40  // (işlem, a, b, c, d): 0 ton, 1 PCM, 2 sustur, 3 kalan PCM ms, 4 ses var mı
 
 #define SYSCALL_VECTOR 0x80

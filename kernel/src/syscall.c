@@ -79,10 +79,11 @@ static bool copy_user_string(uint64_t uptr, char *out, size_t max) {
     return false;   // çok uzun
 }
 
-static int64_t sys_write(uint64_t buf, uint64_t len) {
+// stream 0: standart çıktı (pipe'a yönlendirilmiş olabilir), 2: standart hata (her zaman ekrana)
+static int64_t sys_write(uint64_t buf, uint64_t len, uint64_t stream) {
     if (len > 1 << 20 || !vmm_user_ok(buf, len, false)) return EFAULT;
     struct task *t = task_current();
-    if (t->stdout_h >= 0) {                     // çıktı bir pipe'a yönlendirilmiş
+    if (t->stdout_h >= 0 && stream != 2) {                     // çıktı bir pipe'a yönlendirilmiş
         struct handle *h = handle_get(t, t->stdout_h, H_PIPE_W);
         return h ? pipe_write(h->obj, (const void *)buf, len) : EBADF;
     }
@@ -587,13 +588,25 @@ static int64_t sys_win_event(uint64_t h, uint64_t uev, uint64_t timeout) {
     return r;
 }
 
+// Kernel'in ortak yapılarına dokunmayan sık çağrılar çekirdek kilidi alınmadan cevaplanır: dört
+// çekirdek aynı anda sistem çağrısı yapınca tek kilit darboğaz oluyordu. true: işlendi (sonuç rax'ta).
+bool syscall_lockfree(struct interrupt_frame *f) {
+    switch (f->rax) {
+    case SYS_UPTIME:     f->rax = timer_ticks() * 1000 / TIMER_HZ; return true;   // sayaç kilitsiz artar
+    case SYS_GETPID:     f->rax = task_current()->id; return true;                // bu çekirdeğin görevi
+    case SYS_STDOUT_TTY: f->rax = task_current()->stdout_h < 0; return true;
+    case SYS_KEY_READY:  f->rax = keyboard_has_key(); return true;               // tek yazar / tek okur halka
+    }
+    return false;
+}
+
 void syscall_dispatch(struct interrupt_frame *f) {
     // Sistem çağrısı sırasında kesmeler açık olsun: uzun işlerde (dosya, uyku) sistem akmaya devam etsin
     __asm__ volatile ("sti");
     int64_t r;
     switch (f->rax) {
     case SYS_EXIT:       process_exit((int)f->rdi);
-    case SYS_WRITE:      r = sys_write(f->rdi, f->rsi); break;
+    case SYS_WRITE:      r = sys_write(f->rdi, f->rsi, f->rdx); break;
     case SYS_READ_KEY:   r = sys_read_key(); break;
     case SYS_SLEEP:      r = sys_sleep(f->rdi); break;
     case SYS_UPTIME:     r = (int64_t)(timer_ticks() * 1000 / TIMER_HZ); break;
