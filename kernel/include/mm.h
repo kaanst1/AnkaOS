@@ -11,6 +11,7 @@ struct limine_memmap_response;
 void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_offset);
 uint64_t pmm_alloc(void);           // fiziksel adres; bellek bittiyse 0
 void pmm_free(uint64_t phys);
+uint64_t pmm_alloc_contig(uint64_t count);   // bitişik sayfalar (4 GiB altında); yoksa 0
 
 struct pmm_stats {
     uint64_t usable_pages;          // işletim sisteminin kullanabildiği toplam sayfa

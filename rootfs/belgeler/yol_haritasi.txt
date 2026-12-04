@@ -24,3 +24,4 @@ AnkaOS yol haritası
 [x] Tam çok çekirdek: programlar tüm çekirdeklerde paralel
 [x] Uygulamalar: duzenle, dosyalar, hesap
 [x] Ses: Intel HDA, piyano, WAV çalar
+[x] Realtek ağ kartları (RTL8139, RTL8111/8168)

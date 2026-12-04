@@ -144,8 +144,9 @@ Sonra bilgisayarda açılış menüsünden (genelde F12/F8/Esc) USB'yi seç. **S
 çalışır. USB klavye/fare kendi xHCI sürücüsüyle çalışır (doğrudan ya da USB 2 hub arkasında; `usb` komutu
 takılı aygıtları gösterir); dizüstülerin dahili PS/2 klavyesi de çalışır. Eski (xHCI'si olmayan, ~2012
 öncesi) bilgisayarlarda USB klavye sadece firmware PS/2 taklidi yaparsa çalışır. Diskler: SATA (AHCI) ve
-NVMe SSD'ler (512 ya da 4096 bayt bloklu) görülür; içinde veri olan bir diske AnkaOS hiç yazmaz. Ağ sadece
-Intel e1000/e1000e kartlarla çalışır. Sorun olursa `disk` komutu
+NVMe SSD'ler (512 ya da 4096 bayt bloklu) görülür; içinde veri olan bir diske AnkaOS hiç yazmaz. Kablolu ağ:
+Intel e1000/e1000e, Realtek RTL8139 ve Realtek RTL8111/8168/8169 (bugünkü masaüstülerin çoğu; QEMU bu kartı
+taklit edemediği için **gerçek kartta henüz denenmedi**). Wi-Fi yok. Sorun olursa `disk` komutu
 AHCI denetleyicisinin ham durumunu gösterir.
 
 ## Yapı
@@ -194,7 +195,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
 | `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
-| `kernel/src/net/` | Ağ: `e1000.c` sürücü, `net.c` Ethernet/ARP/IP/ICMP/UDP, `dhcp.c`, `dns.c`, `tcp.c` |
+| `kernel/src/net/` | Ağ: `e1000.c`, `rtl8139.c`, `rtl8169.c` sürücüler (`struct nic_ops`), `net.c` Ethernet/ARP/IP/ICMP/UDP, `dhcp.c`, `dns.c`, `tcp.c` |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |
 | `kernel/linker.ld` | Higher-half kernel bellek düzeni |
 | `limine.conf` | Bootloader ayarı |
@@ -217,6 +218,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)
 - [x] Ses: Intel HDA, karıştırıcı, `ses_ton`/`ses_pcm`, `piyano`, WAV çalar (`cal`), oyunda efektler
 - [x] Uygulamalar: metin düzenleyici (`duzenle`), dosya yöneticisi (`dosyalar`), hesap makinesi (`hesap`), üst çubuktan başlatma
 - [x] NVMe SSD sürücüsü, ortak disk katmanı (kalıcılık ve FAT32 NVMe'de de çalışır)

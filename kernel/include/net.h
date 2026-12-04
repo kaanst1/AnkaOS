@@ -25,11 +25,17 @@ struct net_config {
 };
 extern struct net_config net_cfg;
 
-// ---- sürücü (e1000/e1000e) ----
-bool e1000_init(void);
-bool e1000_send(const void *frame, size_t len);
-// Gelen çerçeveleri handler'a verir, işlenen çerçeve sayısını döner
-int e1000_poll(void (*handler)(const uint8_t *frame, size_t len));
+// ---- sürücüler ----
+// Her ağ kartı sürücüsü init'te net_cfg.mac / nic_name / up'ı doldurur ve bu işlemleri verir.
+typedef void (*frame_handler_t)(const uint8_t *frame, size_t len);
+struct nic_ops {
+    bool (*send)(const void *frame, size_t len);
+    int (*poll)(frame_handler_t handler);      // gelen çerçeveleri handler'a verir, sayısını döner
+    bool (*link_up)(void);
+};
+bool e1000_init(struct nic_ops *ops);         // Intel e1000/e1000e
+bool rtl8139_init(struct nic_ops *ops);       // Realtek RTL8139 (eski, QEMU'da var)
+bool rtl8169_init(struct nic_ops *ops);       // Realtek RTL8111/8168/8169 (bugünkü masaüstüler)
 
 // ---- yığın ----
 bool net_init(void);                         // kartı başlat, net görevini kur, DHCP

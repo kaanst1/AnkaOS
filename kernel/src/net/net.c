@@ -7,6 +7,8 @@
 #include "mm.h"
 #include "kprintf.h"
 
+static struct nic_ops nic;   // bulunan ağ kartının sürücüsü
+
 struct net_config net_cfg;
 
 static struct task *net_task_ptr;   // gelen paketleri işleyen görev
@@ -87,7 +89,7 @@ static bool eth_send(const uint8_t dst[6], uint16_t type, const void *payload, s
     for (int i = 0; i < 6; i++) { e->dst[i] = dst[i]; e->src[i] = net_cfg.mac[i]; }
     e->type = htons(type);
     for (size_t i = 0; i < len; i++) frame[sizeof *e + i] = ((const uint8_t *)payload)[i];
-    return e1000_send(frame, sizeof *e + len);
+    return nic.send && nic.send(frame, sizeof *e + len);
 }
 
 // ---- ARP -----------------------------------------------------------------------
@@ -289,13 +291,13 @@ static void frame_input(const uint8_t *frame, size_t len) {
 static void net_task(void *arg) {
     (void)arg;
     for (;;) {
-        e1000_poll(frame_input);
+        nic.poll(frame_input);
         task_sleep_ms(1);
     }
 }
 
 bool net_init(void) {
-    if (!e1000_init()) return false;
+    if (!e1000_init(&nic) && !rtl8139_init(&nic) && !rtl8169_init(&nic)) return false;
     net_task_ptr = task_create("net", net_task, NULL, false);
     return dhcp_configure(4000);
 }

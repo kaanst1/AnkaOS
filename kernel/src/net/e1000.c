@@ -90,7 +90,11 @@ static bool alloc_buffers(uint8_t **bufs, uint64_t *phys, int count) {
     return true;
 }
 
-bool e1000_init(void) {
+static bool e1000_send(const void *frame, size_t len);
+static int e1000_poll(frame_handler_t handler);
+static bool e1000_link(void) { return regs && (rd(REG_STATUS) & STATUS_LU); }
+
+bool e1000_init(struct nic_ops *ops) {
     static const uint16_t ids[] = { 0x100E, 0x100F, 0x10D3, 0x10EA, 0x153A, 0x1539 };
     const struct pci_device *d = NULL;
     for (int i = 0; i < pci_count() && !d; i++) {
@@ -154,10 +158,13 @@ bool e1000_init(void) {
     // Bağlantının kurulmasını kısa süre bekle
     for (uint64_t end = timer_ticks() + 500; timer_ticks() < end && !(rd(REG_STATUS) & STATUS_LU); ) task_sleep_ms(10);
     net_cfg.up = rd(REG_STATUS) & STATUS_LU;
+    ops->send = e1000_send;
+    ops->poll = e1000_poll;
+    ops->link_up = e1000_link;
     return true;
 }
 
-bool e1000_send(const void *frame, size_t len) {
+static bool e1000_send(const void *frame, size_t len) {
     if (!regs || len > BUF_SIZE || len < 14) return false;
     rmutex_lock(&tx_mutex);
     struct tx_desc *dsc = &tx[tx_cur];
@@ -181,7 +188,7 @@ bool e1000_send(const void *frame, size_t len) {
     return true;
 }
 
-int e1000_poll(void (*handler)(const uint8_t *frame, size_t len)) {
+static int e1000_poll(frame_handler_t handler) {
     if (!regs) return 0;
     int n = 0;
     while (rx[rx_cur].status & DESC_DD) {

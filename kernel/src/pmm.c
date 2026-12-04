@@ -98,6 +98,24 @@ static uint64_t pmm_alloc_locked(void) {
     return 0; // bellek bitti
 }
 
+// count adet fiziksel olarak bitişik sayfa (eski donanımların DMA tamponları için). 4 GiB altında.
+uint64_t pmm_alloc_contig(uint64_t count) {
+    uint64_t f = irq_save();
+    uint64_t limit = bitmap_pages < (1ULL << 20) ? bitmap_pages : (1ULL << 20);
+    for (uint64_t start = 1; start + count <= limit; start++) {
+        uint64_t k = 0;
+        while (k < count && !bit_test(start + k)) k++;
+        if (k == count) {
+            for (k = 0; k < count; k++) { bit_set(start + k); used_pages++; }
+            irq_restore(f);
+            return start * PAGE_SIZE;
+        }
+        start += k;                                   // dolu sayfanın ötesinden devam
+    }
+    irq_restore(f);
+    return 0;
+}
+
 void pmm_free(uint64_t phys) {
     uint64_t f = irq_save();
     uint64_t p = phys / PAGE_SIZE;
