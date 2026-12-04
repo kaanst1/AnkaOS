@@ -232,8 +232,11 @@ static void schedule(void) {
 
     // Sıradaki hazır görev; yoksa mevcut görev (hâlâ çalışabiliyorsa), o da olmazsa boşta görev
     struct task *next = NULL;
+    // running_on: görev hâlâ başka bir işlemcide (ör. uyumaya giderken yukarıdaki kilit bırakma
+    // anında başka işlemci onu uyandırdı ama henüz stack'inden çıkmadı): seçilmez, iki işlemci
+    // aynı stack'te çalışırdı. Bir sonraki tick'te alınır.
     for (struct task *t = cur->next; t != cur; t = t->next)
-        if (t->state == TASK_READY && !t->is_idle && allowed(t, ci)) { next = t; break; }
+        if (t->state == TASK_READY && !t->is_idle && !t->running_on && allowed(t, ci)) { next = t; break; }
     if (!next) next = cur->state == TASK_RUNNING && !cur->is_idle && allowed(cur, ci) ? cur : c->idle;
 
     c->slice_left = SCHED_SLICE_TICKS;

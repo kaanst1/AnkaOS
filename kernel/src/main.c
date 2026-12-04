@@ -272,6 +272,7 @@ void kmain(void) {
 
     timer_init();
     keyboard_init();
+    serial_input_init();
     bool mouse = ui_mouse_init();
     sched_init();      // bu akış (shell) ilk görev olur
     irq_enable();

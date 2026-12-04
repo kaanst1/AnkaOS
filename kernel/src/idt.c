@@ -164,6 +164,12 @@ static void panic(struct interrupt_frame *f) {
     kprintf("  rax=%016lx  rbx=%016lx  rcx=%016lx\n", f->rax, f->rbx, f->rcx);
     kprintf("  rdx=%016lx  rsi=%016lx  rdi=%016lx\n", f->rdx, f->rsi, f->rdi);
     kprintf("  rbp=%016lx  r8 =%016lx  r9 =%016lx\n", f->rbp, f->r8, f->r9);
+    {
+        int cpu = gdt_cpu_index();
+        struct task *t = task_current();
+        kprintf("  işlemci %d, görev %s #%lu (kstack üst %016lx)\n", cpu,
+                t ? t->name : "-", t ? t->id : 0, t ? t->kstack_top : 0);
+    }
 
     klog_err("Sistem durduruldu.");
     panic_screen();

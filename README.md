@@ -15,7 +15,18 @@ make        # anka.iso üretir (ilk seferde Limine'yi indirir)
 make run    # QEMU'da açar, kernel logları terminale düşer
 make clean run TEST=pf   # kasıtlı page fault (gp, de de var) — exception handler testi
 make clean run TEST=console   # kprintf biçimleri + kaydırma testi
+make test   # otomatik testler (~45 sn): açılış, kabuk, diskler, ağ, ses, USB, çok çekirdek, UEFI
 ```
+
+`make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
+ok tuşları dahil) kabuğa gider.
+
+**Testler:** `make test` 14 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
+da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
+indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
+klavyeyle yazma, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
+Sadece bazıları: `make test T="ag nvme"`; liste: `python3 tools/anka_test.py -l`; loglar: `build/test/`.
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
 
@@ -161,7 +172,8 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/console.c` | Terminal penceresinin metin konsolu (hücre tamponu, kaydırma, yeniden boyutlanma) |
 | `kernel/src/kprintf.c` | `kprintf`, `ksnprintf`, renkli `klog_ok/warn/err` |
 | `kernel/src/font.c`, `font_data.c` | Spleen 8x16 font (ASCII + Türkçe), `tools/bdf2c.py` ile üretilir |
-| `kernel/src/serial.c` | COM1 seri port logu |
+| `kernel/src/serial.c` | COM1 seri port: log çıkışı + konsol girişi (UTF-8, ok tuşları) |
+| `tools/anka_test.py` | Otomatik test paketi (`make test`) |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
 | `kernel/src/acpi.c` | ACPI: RSDP -> XSDT -> MADT (Local APIC, I/O APIC, IRQ yönlendirme istisnaları) |
@@ -221,6 +233,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
 - [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları
 - [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)
 - [x] Ses: Intel HDA, karıştırıcı, `ses_ton`/`ses_pcm`, `piyano`, WAV çalar (`cal`), oyunda efektler

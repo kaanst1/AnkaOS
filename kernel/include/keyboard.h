@@ -25,3 +25,4 @@ enum kbd_layout keyboard_get_layout(void);
 bool keyboard_take_ctrl_c(void);   // Ctrl+C basıldıysa true döner ve bayrağı temizler
 void keyboard_flush(void);         // bekleyen tuşları at
 void keyboard_inject_scancode(uint8_t sc);   // USB klavye: PS/2 set 1 scancode baytı
+void keyboard_inject_char(uint32_t c);      // seri konsol: Unicode karakter / KEY_*

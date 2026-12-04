@@ -1,6 +1,7 @@
 # AnkaOS build sistemi
 #   make        -> ISO üretir (anka.iso)
 #   make run    -> QEMU'da çalıştırır (seri çıktı terminale düşer)
+#   make test   -> otomatik testler (tools/anka_test.py)
 #   make clean  -> derleme çıktılarını siler
 
 CC      := x86_64-elf-gcc
@@ -46,7 +47,7 @@ OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
 -include $(OBJS:.o=.d)
 .DEFAULT_GOAL := all   # .d dosyalarındaki hedefler varsayılanı ezmesin
 
-.PHONY: all run run-ai run-uefi run-usb run-headless clean distclean disk-reset
+.PHONY: all run run-ai run-uefi run-usb run-headless test clean distclean disk-reset
 
 all: $(ISO)
 
@@ -212,6 +213,12 @@ run-uefi: $(ISO) $(DISK) $(FAT_DISK) build/ovmf-vars.fd
 run-usb: $(ISO) $(DISK) $(FAT_DISK) build/ovmf-vars.fd
 	$(QEMU) $(subst -cdrom $(ISO) -boot d,,$(QEMU_FLAGS)) $(UEFI_FLAGS) -serial stdio \
 		-drive if=none,id=stick,format=raw,file=$(ISO) -device qemu-xhci -device usb-storage,drive=stick,bootindex=0
+
+# Otomatik testler: her test AnkaOS'u ekransız bir QEMU'da açar, kabuğa seri porttan komut yazar.
+#   make test                  -> tüm testler (~30 sn)
+#   make test T="ag nvme"      -> sadece adı bunları içerenler;  python3 tools/anka_test.py -l : liste
+test: $(ISO)
+	@python3 tools/anka_test.py $(T)
 
 $(DISK):
 	dd if=/dev/zero of=$@ bs=1m count=$(DISK_MB) 2>/dev/null

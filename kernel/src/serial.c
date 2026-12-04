@@ -1,6 +1,8 @@
 // COM1 seri port: ekran çökse bile log alabildiğimiz en güvenilir kanal.
 #include "serial.h"
 #include "io.h"
+#include "irq.h"
+#include "keyboard.h"
 
 #define COM1 0x3F8
 #define COM2 0x2F8
@@ -67,4 +69,69 @@ void serial_write_hex(uint64_t n) {
         buf[2 + i] = digits[(n >> (60 - 4 * i)) & 0xF];
     buf[18] = '\0';
     serial_write(buf);
+}
+
+// ---- COM1 girişi: seri konsoldan yazılanlar klavyeden gelmiş gibi işlenir ----
+// Mac terminali (make run, -serial stdio) ve otomatik testler (tools/anka_test.py) bunu kullanır.
+// UTF-8 çözülür; \r -> \n, DEL -> Backspace, ESC [ A/B/C/D/H/F, ESC [ 3~ / 5~ / 6~ -> özel tuşlar.
+static uint32_t u8_cp;          // birikmekte olan UTF-8 kod noktası
+static int u8_left;             // beklenen devam baytı
+static int esc_state;           // 0: normal, 1: ESC görüldü, 2: ESC [ görüldü
+static int esc_num;
+
+static void serial_key(uint32_t c) { keyboard_inject_char(c); }
+
+static void serial_byte(uint8_t b) {
+    if (esc_state == 1) {
+        if (b == '[' || b == 'O') { esc_state = 2; esc_num = 0; return; }
+        esc_state = 0;
+        serial_key(27);
+    } else if (esc_state == 2) {
+        if (b >= '0' && b <= '9') { esc_num = esc_num * 10 + (b - '0'); return; }
+        esc_state = 0;
+        switch (b) {
+        case 'A': serial_key(KEY_UP); break;
+        case 'B': serial_key(KEY_DOWN); break;
+        case 'C': serial_key(KEY_RIGHT); break;
+        case 'D': serial_key(KEY_LEFT); break;
+        case 'H': serial_key(KEY_HOME); break;
+        case 'F': serial_key(KEY_END); break;
+        case '~':
+            if (esc_num == 3) serial_key(KEY_DELETE);
+            else if (esc_num == 5) serial_key(KEY_PGUP);
+            else if (esc_num == 6) serial_key(KEY_PGDN);
+            else if (esc_num == 1) serial_key(KEY_HOME);
+            else if (esc_num == 4) serial_key(KEY_END);
+            break;
+        }
+        return;
+    }
+    if (u8_left) {
+        if ((b & 0xC0) == 0x80) {
+            u8_cp = (u8_cp << 6) | (b & 0x3F);
+            if (--u8_left == 0) serial_key(u8_cp);
+            return;
+        }
+        u8_left = 0;            // bozuk dizi: baştan
+    }
+    if (b >= 0xF0)      { u8_cp = b & 0x07; u8_left = 3; }
+    else if (b >= 0xE0) { u8_cp = b & 0x0F; u8_left = 2; }
+    else if (b >= 0xC0) { u8_cp = b & 0x1F; u8_left = 1; }
+    else if (b >= 0x80) { }                       // tek başına devam baytı: at
+    else if (b == 27)   { esc_state = 1; }
+    else if (b == '\r') serial_key('\n');
+    else if (b == 0x7F) serial_key('\b');
+    else serial_key(b);
+}
+
+static void serial_irq(struct interrupt_frame *frame) {
+    (void)frame;
+    while (inb(COM1 + 5) & 0x01) serial_byte(inb(COM1));
+    if (esc_state == 1) { esc_state = 0; serial_key(27); }   // tek başına Esc tuşu
+}
+
+void serial_input_init(void) {
+    while (inb(COM1 + 5) & 0x01) inb(COM1);      // açılıştan kalan baytları at
+    irq_register(4, serial_irq);
+    outb(COM1 + 1, 0x01);                       // "veri geldi" kesmesi
 }

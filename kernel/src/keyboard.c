@@ -167,6 +167,14 @@ void keyboard_inject_scancode(uint8_t sc) {
     irq_restore(f);
 }
 
+// Seri konsoldan (Mac terminali / test betiği) gelen hazır karakter
+void keyboard_inject_char(uint32_t c) {
+    uint64_t f = irq_save();
+    if (c == 3) ctrl_c_flag = true;
+    push_key(c);
+    irq_restore(f);
+}
+
 void keyboard_init(void) {
     while (inb(KBD_STATUS) & 1) inb(KBD_DATA); // bekleyen eski baytları at
     irq_register(IRQ_KEYBOARD, keyboard_irq);

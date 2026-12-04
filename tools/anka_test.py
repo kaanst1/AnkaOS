@@ -1,0 +1,695 @@
+#!/usr/bin/env python3
+"""AnkaOS otomatik test paketi.
+
+Her test AnkaOS'u QEMU'da (ekransız) yeni bir sanal makinede açar, kabuğa seri port üzerinden
+komut yazar (kernel COM1'den gelen baytları klavye girdisi gibi işler) ve çıktıyı denetler.
+
+  make test                      # tüm testler
+  make test T="kabuk dosya"      # sadece adı bu kelimeleri içeren testler
+  python3 tools/anka_test.py -l  # test listesi
+  python3 tools/anka_test.py -j 2 --keep ag
+
+Loglar build/test/<test>/ altında kalır (seri.log: tüm konsol çıktısı).
+İnternet gerektiren adımlar (DNS, HTTPS) Mac'te internet yoksa atlanır.
+"""
+import argparse, concurrent.futures, functools, hashlib, http.server, os, re, shutil, signal
+import socket, struct, subprocess, sys, threading, time, traceback
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ISO = os.path.join(ROOT, "anka.iso")
+OUT = os.path.join(ROOT, "build", "test")
+QEMU = "qemu-system-x86_64"
+PROMPT_RE = re.compile(r"anka:[^\n]*?> $")
+ANSI_RE = re.compile(r"\x1b\[[0-9;=?]*[A-Za-z]")
+
+
+def brew_share(name):
+    try:
+        prefix = subprocess.run(["brew", "--prefix", "qemu"], capture_output=True, text=True).stdout.strip()
+    except FileNotFoundError:
+        prefix = "/opt/homebrew"
+    return os.path.join(prefix or "/opt/homebrew", "share", "qemu", name)
+
+
+class TestFail(Exception):
+    pass
+
+
+class Skip(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# Sanal makine
+# ---------------------------------------------------------------------------------------------
+
+class VM:
+    """Tek bir QEMU örneği. Seri port (COM1) bir unix soketine bağlanır; çıktı burada toplanır."""
+
+    def __init__(self, workdir, name="vm", ahci=None, ahci2=None, nvme=None, nvme_bs=None, nic="e1000e",
+                 sound=None, usb=False, usb_hub=False, uefi=False, smp=4, extra=()):
+        self.dir = workdir
+        self.name = name
+        os.makedirs(workdir, exist_ok=True)
+        self.sock = os.path.join(workdir, name + ".ser")
+        self.mon_path = os.path.join(workdir, name + ".mon")
+        self.log_path = os.path.join(workdir, name + ".log")
+        for p in (self.sock, self.mon_path):
+            if os.path.exists(p):
+                os.remove(p)
+        args = [QEMU, "-M", "q35", "-m", "512M", "-cpu", "qemu64,+rdrand", "-smp", str(smp),
+                "-accel", "tcg,thread=multi", "-rtc", "base=localtime", "-display", "none", "-no-reboot",
+                "-cdrom", ISO, "-boot", "d",
+                "-chardev", f"socket,id=ser0,path={self.sock},server=on,wait=on", "-serial", "chardev:ser0",
+                "-monitor", f"unix:{self.mon_path},server,nowait"]
+        if uefi:
+            vars_copy = os.path.join(workdir, "ovmf-vars.fd")
+            shutil.copy(brew_share("edk2-i386-vars.fd"), vars_copy)
+            args += ["-drive", f"if=pflash,format=raw,readonly=on,file={brew_share('edk2-x86_64-code.fd')}",
+                     "-drive", f"if=pflash,format=raw,file={vars_copy}"]
+        if ahci:
+            args += ["-drive", f"file={ahci},format=raw,if=none,id=d0", "-device", "ide-hd,drive=d0,bus=ide.0"]
+        if ahci2:
+            args += ["-drive", f"file={ahci2},format=raw,if=none,id=d1", "-device", "ide-hd,drive=d1,bus=ide.1"]
+        if nvme:
+            dev = "nvme,serial=anka0,drive=nv0"
+            if nvme_bs:
+                dev += f",logical_block_size={nvme_bs},physical_block_size={nvme_bs}"
+            args += ["-drive", f"file={nvme},format=raw,if=none,id=nv0", "-device", dev]
+        args += ["-nic", f"user,model={nic}"] if nic else ["-nic", "none"]
+        if sound:
+            args += ["-audiodev", f"wav,id=snd0,path={sound}", "-device", "intel-hda",
+                     "-device", "hda-output,audiodev=snd0"]
+        if usb or usb_hub:
+            args += ["-device", "qemu-xhci,id=xhci"]
+            if usb_hub:
+                args += ["-device", "usb-hub,bus=xhci.0,port=1,id=hub1",
+                         "-device", "usb-kbd,bus=xhci.0,port=1.2", "-device", "usb-mouse,bus=xhci.0,port=1.3"]
+            else:
+                args += ["-device", "usb-kbd,bus=xhci.0", "-device", "usb-mouse,bus=xhci.0"]
+        args += list(extra)
+        self.args = args
+        self.buf = ""
+        self.lock = threading.Lock()
+        self.log = open(self.log_path, "w", encoding="utf-8")
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(os.path.join(workdir, name + ".qemu"), "w"))
+        self.ser = self._connect(self.sock)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        self.mon = None
+
+    def _connect(self, path, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.proc.poll() is not None:
+                raise TestFail(f"QEMU açılmadı: {open(os.path.join(self.dir, self.name + '.qemu')).read()[-500:]}")
+            try:
+                s = socket.socket(socket.AF_UNIX)
+                s.connect(path)
+                return s
+            except (FileNotFoundError, ConnectionRefusedError):
+                time.sleep(0.05)
+        raise TestFail("QEMU seri soketine bağlanılamadı")
+
+    def _read(self):
+        dec = __import__("codecs").getincrementaldecoder("utf-8")("replace")
+        while True:
+            try:
+                data = self.ser.recv(4096)
+            except OSError:
+                break
+            if not data:
+                break
+            t = dec.decode(data).replace("\r", "")
+            with self.lock:
+                self.buf += t
+            self.log.write(t)
+            self.log.flush()
+
+    # ---- çıktı -------------------------------------------------------------------------------
+    def text(self):
+        with self.lock:
+            return ANSI_RE.sub("", self.buf)
+
+    def wait_for(self, pattern, timeout=60, start=0):
+        """pattern (düz metin ya da derlenmiş regex) start konumundan sonra görünene kadar bekler."""
+        end = time.time() + timeout
+        while True:
+            t = self.text()
+            if isinstance(pattern, str):
+                i = t.find(pattern, start)
+                if i >= 0:
+                    return i
+            else:
+                m = pattern.search(t, start)
+                if m:
+                    return m.start()
+            self.check_alive(t)
+            if time.time() > end:
+                raise TestFail(f"beklenen çıktı gelmedi ({timeout} sn): {pattern if isinstance(pattern, str) else pattern.pattern!r}")
+            time.sleep(0.05)
+
+    def check_alive(self, t=None):
+        t = self.text() if t is None else t
+        if "*** EXCEPTION" in t or "KERNEL PANIC" in t:
+            raise TestFail("kernel panic:\n" + t[t.rfind("*** EXCEPTION") - 200:][:1500])
+        if self.proc.poll() is not None:
+            raise TestFail(f"QEMU beklenmedik şekilde kapandı (kod {self.proc.returncode})")
+
+    def boot(self, timeout=90):
+        self.wait_for(PROMPT_RE, timeout)
+        time.sleep(0.3)        # kabuk satır okumaya geçsin
+        return self.text()
+
+    # ---- giriş -------------------------------------------------------------------------------
+    def send(self, s):
+        # Kernel tamponu 128 tuş: parça parça yolla
+        data = s.encode("utf-8")
+        for i in range(0, len(data), 32):
+            self.ser.sendall(data[i:i + 32])
+            time.sleep(0.02)
+
+    def run(self, cmd, timeout=60, ok_errors=False):
+        """Komutu yazar, yeni istem gelene kadar bekler, komutun çıktısını döner."""
+        start = len(self.text())
+        self.send(cmd + "\r")
+        # Yankılanan komut satırının sonu
+        try:
+            line_end = self.wait_for("\n", 10, start)
+        except TestFail:
+            raise TestFail(f"komut yankılanmadı: {cmd!r}")
+        p = self.wait_for(PROMPT_RE, timeout, line_end)
+        out = self.text()[line_end + 1:p]
+        # İstemin satır başı (renk kodları silindi): çıktının sonundaki "anka:/> " öncesi
+        return out
+
+    def ctrl_c(self):
+        start = len(self.text())
+        self.send("\x03")
+        self.wait_for(PROMPT_RE, 30, start)
+
+    # ---- QEMU monitörü -----------------------------------------------------------------------
+    def monitor(self, cmd, wait=0.3):
+        if self.mon is None:
+            self.mon = socket.socket(socket.AF_UNIX)
+            self.mon.connect(self.mon_path)
+            self.mon.settimeout(0.2)
+        self.mon.sendall((cmd + "\n").encode())
+        time.sleep(wait)
+        try:
+            while self.mon.recv(65536):
+                pass
+        except OSError:
+            pass
+
+    def sendkeys(self, text):
+        """Metni QEMU monitörü üzerinden gerçek tuş basışı olarak yollar (USB/PS2 klavye yolu)."""
+        for ch in text:
+            if ch == "\n":
+                k = "ret"
+            elif ch == " ":
+                k = "spc"
+            elif ch.isdigit() or ("a" <= ch <= "z"):
+                k = ch
+            else:
+                raise ValueError(f"sendkeys: desteklenmeyen karakter {ch!r}")
+            self.monitor(f"sendkey {k}", 0.06)
+
+    def screenshot(self, name):
+        ppm = os.path.join(self.dir, name + ".ppm")
+        self.monitor(f"screendump {ppm}", 1.0)
+        return ppm
+
+    def stop(self, clean=True):
+        """clean: diskler senkron olsun diye 'sync' sonra QEMU 'quit'; değilse elektrik kesintisi gibi öldür."""
+        if self.proc.poll() is None:
+            if clean:
+                try:
+                    self.monitor("quit", 0.5)
+                    self.proc.wait(10)
+                except Exception:
+                    pass
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+        for s in (self.ser, self.mon):
+            try:
+                s and s.close()
+            except OSError:
+                pass
+        self.reader.join(2)
+        self.log.close()
+
+
+# ---------------------------------------------------------------------------------------------
+# Yardımcılar
+# ---------------------------------------------------------------------------------------------
+
+def expect(cond, msg):
+    if not cond:
+        raise TestFail(msg)
+
+
+def expect_in(needle, hay, what="çıktı"):
+    if needle not in hay:
+        raise TestFail(f"{what} içinde {needle!r} yok:\n{hay[-1500:]}")
+
+
+def blank_disk(path, mb):
+    with open(path, "wb") as f:
+        f.truncate(mb * 1024 * 1024)
+    return path
+
+
+def fat_disk(path, mb=64, label="ANKATEST"):
+    if os.path.exists(path):
+        os.remove(path)
+    subprocess.run(["mkfs.fat", "-F", "32", "-n", label, "-C", path, str(mb * 1024)], check=True, capture_output=True)
+    return path
+
+
+def mtools_read(img, path):
+    r = subprocess.run(["mtype", "-i", img, "::" + path], capture_output=True)
+    if r.returncode:
+        raise TestFail(f"FAT imajında {path} okunamadı: {r.stderr.decode(errors='replace')}")
+    return r.stdout
+
+
+def online():
+    try:
+        socket.create_connection(("example.com", 443), 3).close()
+        return True
+    except OSError:
+        return False
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class FileServer:
+    """Mac'te geçici HTTP sunucusu: QEMU içinden http://10.0.2.2:<port>/ adresinden erişilir."""
+
+    def __init__(self, root):
+        handler = functools.partial(QuietHandler, directory=root)
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def wav_analyze(path):
+    """WAV verisi (başlık bitmemiş olabilir: 44. bayttan itibaren ham okur) -> (tepe genlik, baskın frekans)."""
+    raw = open(path, "rb").read()
+    if len(raw) < 44 + 4:
+        return 0, 0, 0.0
+    hdr = raw[:44]
+    rate = struct.unpack_from("<I", hdr, 24)[0] or 44100
+    ch = struct.unpack_from("<H", hdr, 22)[0] or 2
+    data = raw[44:]
+    n = len(data) // (2 * ch)
+    samples = struct.unpack_from(f"<{n * ch}h", data)[::ch]
+    peak = max((abs(s) for s in samples), default=0)
+    # Sesli bölgenin ilk 0.1 sn'sinde sıfır geçişleri -> frekans
+    first = next((i for i, s in enumerate(samples) if abs(s) > 1000), None)
+    if first is None:
+        return peak, 0, n / rate
+    seg = samples[first:first + rate // 10]
+    crossings = sum(1 for a, b in zip(seg, seg[1:]) if a < 0 <= b)
+    return peak, crossings * rate / max(len(seg), 1), n / rate
+
+
+# ---------------------------------------------------------------------------------------------
+# Testler
+# ---------------------------------------------------------------------------------------------
+
+TESTS = []
+
+
+def test(fn):
+    TESTS.append(fn)
+    return fn
+
+
+@test
+def acilis(t):
+    """Açılış: tüm alt sistemler hatasız kalkar (4 çekirdek, disk, USB, ses, ağ)."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), usb=True, sound=t.path("ses.wav"))
+    log = vm.boot()
+    expect("[HATA]" not in log, "açılışta [HATA] satırı var:\n" + "\n".join(l for l in log.splitlines() if "[HATA]" in l))
+    for s in ["Çok çekirdek: 4 işlemci", "Kernel heap hazır", "Dosya sistemi", "USB klavye", "USB fare",
+              "Ses: Intel HDA", "Ağ: Intel", "Kullanıcı kabuğu başlatıldı"]:
+        expect_in(s, log, "açılış logu")
+    out = vm.run("cekirdek")
+    expect_in("4", out, "cekirdek çıktısı")
+
+
+@test
+def kabuk(t):
+    """Kabuk: dosya komutları, boru (|), yönlendirme (>, >>), stderr ayrımı, Türkçe karakter."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    expect_in("merhaba dünya", vm.run("echo merhaba dünya"))
+    vm.run("mkdir -p /tmp/a/b")
+    vm.run("echo çılgın şöför > /tmp/a/b/x.txt")
+    vm.run("echo ikinci satır >> /tmp/a/b/x.txt")
+    out = vm.run("cat /tmp/a/b/x.txt")
+    expect_in("çılgın şöför\nikinci satır", out)
+    expect_in("x.txt", vm.run("ls /tmp/a/b"))
+    out = vm.run("cat /tmp/a/b/x.txt | say")
+    expect_in("2 satır", out)
+    out = vm.run("cat /tmp/a/b/x.txt | bul ikinci")
+    expect("ikinci satır" in out and "çılgın" not in out, f"bul yanlış süzdü:\n{out}")
+    vm.run("echo zeytin > /tmp/s.txt")
+    vm.run("echo armut >> /tmp/s.txt")
+    vm.run("echo muz >> /tmp/s.txt")
+    out = vm.run("cat /tmp/s.txt | sirala")
+    expect(out.index("armut") < out.index("muz") < out.index("zeytin"), f"sirala sırası yanlış:\n{out}")
+    vm.run("cp /tmp/s.txt /tmp/kopya.txt")
+    expect_in("zeytin", vm.run("cat /tmp/kopya.txt"))
+    vm.run("rm /tmp/kopya.txt")
+    expect_in("bulunamadı", vm.run("cat /tmp/kopya.txt").lower().replace("yok", "bulunamadı"))
+    # stderr: hata mesajı boruya/dosyaya karışmamalı
+    out = vm.run("cal /yok.wav > /tmp/e.txt")
+    expect(out.strip() != "", "stderr ekrana düşmedi")
+    expect(vm.run("cat /tmp/e.txt").strip() == "", "stderr dosyaya karıştı")
+    out = vm.run("coklu | say")
+    expect_in("Kullanım", out)
+    expect_in("0 satır", out)
+    # Ctrl+C ile uzun süren programı durdur
+    start = len(vm.text())
+    vm.send("yuk 900000000\r")
+    time.sleep(1.5)
+    vm.ctrl_c()
+    expect_in("> ", vm.text()[start:])
+
+
+@test
+def kalicilik(t):
+    """Kalıcılık (AHCI/SATA): yazılan dosya elektrik kesintisinden (sync sonrası) sonra yerinde."""
+    disk = blank_disk(t.path("disk.img"), 64)
+    vm = t.vm(ahci=disk)
+    vm.boot()
+    vm.run("mkdir /ev/test")
+    vm.run("echo kalıcı veri 12345 > /ev/test/k.txt")
+    vm.run("sync")
+    vm.stop(clean=False)                 # elektrik kesintisi
+    vm = t.vm(ahci=disk, name="vm2")
+    vm.boot()
+    expect_in("kalıcı veri 12345", vm.run("cat /ev/test/k.txt"))
+
+
+def _nvme(t, bs):
+    disk = blank_disk(t.path("nvme.img"), 32)
+    vm = t.vm(nvme=disk, nvme_bs=bs)
+    log = vm.boot()
+    expect_in(f"NVMe: QEMU NVMe Ctrl", log)
+    expect_in(f"({bs} bayt blok)", log)
+    # 100 satırlık dosya: birden fazla blok
+    vm.run("echo nvme başlangıç > /ev/n.txt")
+    for i in range(10):
+        vm.run(f"echo satır {i} abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz >> /ev/n.txt")
+    vm.run("sync")
+    vm.stop(clean=False)
+    vm = t.vm(nvme=disk, nvme_bs=bs, name="vm2")
+    vm.boot()
+    out = vm.run("cat /ev/n.txt")
+    expect_in("nvme başlangıç", out)
+    expect_in("satır 9 abcdef", out)
+    expect_in("11 satır", vm.run("cat /ev/n.txt | say"))
+
+
+@test
+def nvme(t):
+    """NVMe (512 bayt blok): kalıcılık, elektrik kesintisi sonrası okuma."""
+    _nvme(t, 512)
+
+
+@test
+def nvme_4k(t):
+    """NVMe (4096 bayt blok): okuma-değiştir-yaz yolu."""
+    _nvme(t, 4096)
+
+
+@test
+def fat32(t):
+    """FAT32: AnkaOS'un yazdığı dosya Mac'te (mtools) birebir okunur; Mac'in yazdığı AnkaOS'ta okunur."""
+    img = fat_disk(t.path("fat.img"))
+    src = t.path("mac.txt")
+    with open(src, "w") as f:
+        f.write("Mac'ten geldi\n")
+    subprocess.run(["mcopy", "-i", img, src, "::/MAC.TXT"], check=True)
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), ahci2=img)
+    log = vm.boot()
+    expect_in("FAT32 disk /fat'e bağlandı", log)
+    expect_in("Mac'ten geldi", vm.run("cat /fat/MAC.TXT"))
+    vm.run("mkdir /fat/klasor")
+    vm.run("echo AnkaOS yazdı > /fat/klasor/anka.txt")
+    vm.run("sync")
+    vm.stop()
+    expect(mtools_read(img, "/klasor/anka.txt").decode() == "AnkaOS yazdı\n", "FAT dosyası Mac'te farklı okundu")
+    r = subprocess.run(["fsck.fat", "-n", img], capture_output=True, text=True)
+    expect(r.returncode == 0, f"fsck.fat FAT imajında hata buldu:\n{r.stdout}{r.stderr}")
+
+
+def _network(t, nic, expect_model):
+    # 300 KB rastgele dosya: indirme bütünlüğü (FAT'e yazılır, Mac'te SHA-1 karşılaştırılır)
+    www = t.path("www")
+    os.makedirs(www, exist_ok=True)
+    blob = os.urandom(300 * 1024)
+    with open(os.path.join(www, "buyuk.bin"), "wb") as f:
+        f.write(blob)
+    srv = FileServer(www)
+    try:
+        img = fat_disk(t.path("fat.img"))
+        vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), ahci2=img, nic=nic)
+        log = vm.boot()
+        expect_in(expect_model, log)
+        expect_in("10.0.2.15", vm.run("ag"))
+        out = vm.run("ping 10.0.2.2 3", 30)
+        expect_in("3 yanıt", out)
+        out = vm.run(f"getir http://10.0.2.2:{srv.port}/buyuk.bin > /fat/buyuk.bin", 120)
+        vm.run("sync")
+        vm.stop()
+        got = mtools_read(img, "/buyuk.bin")
+        expect(len(got) == len(blob), f"indirilen boyut {len(got)}, beklenen {len(blob)}")
+        expect(hashlib.sha1(got).digest() == hashlib.sha1(blob).digest(), "indirilen dosyanın SHA-1'i farklı")
+    finally:
+        srv.close()
+    if not t.online:
+        t.note("internet yok: DNS/HTTPS atlandı")
+        return
+    vm = t.vm(ahci=blank_disk(t.path("disk2.img"), 64), nic=nic, name="vm2")
+    vm.boot()
+    expect_in("->", vm.run("dns example.com", 30))
+    out = vm.run("getir https://example.com/ | bul Example | say", 60)
+    expect(re.search(r"[1-9]\d* satır", out), f"HTTPS sayfası alınamadı:\n{out}")
+
+
+@test
+def ag_e1000(t):
+    """Ağ (Intel e1000e): DHCP, ping, HTTP indirme bütünlüğü (SHA-1), DNS + HTTPS."""
+    _network(t, "e1000e", "Ağ: Intel")
+
+
+@test
+def ag_rtl8139(t):
+    """Ağ (Realtek RTL8139): DHCP, ping, HTTP indirme bütünlüğü (SHA-1), DNS + HTTPS."""
+    _network(t, "rtl8139", "Ağ: Realtek RTL8139")
+
+
+@test
+def ses(t):
+    """Ses (Intel HDA): 'ses test' melodisi çalınır; QEMU'nun WAV kaydında ilk nota do5 (523 Hz)."""
+    wav = t.path("ses.wav")
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), sound=wav)
+    log = vm.boot()
+    expect_in("Ses: Intel HDA", log)
+    vm.run("ses 100")
+    expect_in("Melodi", vm.run("ses test"))
+    time.sleep(2.5)
+    vm.stop()
+    peak, freq, dur = wav_analyze(wav)
+    t.note(f"tepe {peak}, ilk nota ~{freq:.0f} Hz, kayıt {dur:.1f} sn")
+    expect(peak > 3000, f"ses kaydı sessiz (tepe genlik {peak})")
+    expect(500 <= freq <= 545, f"ilk nota do5 (523 Hz) olmalıydı, ölçülen {freq:.0f} Hz")
+
+
+@test
+def usb(t):
+    """USB (xHCI): klavye + fare hub arkasında tanınır, USB klavyeyle yazılan komut çalışır."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), usb_hub=True)
+    vm.boot()
+    out = vm.run("usb")
+    expect_in("klavye", out)
+    expect_in("fare", out)
+    expect_in("hub", out.lower())
+    start = len(vm.text())
+    vm.sendkeys("echo usb 42\n")
+    vm.wait_for("usb 42\n", 20, start)
+    vm.wait_for(PROMPT_RE, 20, start)
+    expect(len(re.findall(r"^usb 42$", vm.text()[start:], re.M)) == 1, "USB klavye girdisi çıktıda yok")
+
+
+@test
+def smp(t):
+    """Çok çekirdek: 4 paralel hesaplama, tek kopyadan belirgin şekilde yavaş olmamalı (paralellik)."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    n = 3000000
+
+    def ms(out):
+        m = re.findall(r"(\d+) ms", out)
+        expect(m, f"süre bulunamadı:\n{out}")
+        return int(m[-1])
+
+    one = ms(vm.run(f"coklu 1 yuk {n}", 120))
+    four = ms(vm.run(f"coklu 4 yuk {n}", 240))
+    t.note(f"1 kopya {one} ms, 4 kopya {four} ms (verim x{4 * one / max(four, 1):.1f})")
+    expect(four < one * 2.5, f"4 kopya çok yavaş: {four} ms (1 kopya {one} ms) -> paralel çalışmıyor")
+    # Paralel sistem çağrıları (kilitsiz hızlı yol) + stres: 16 program
+    vm.run("coklu 4 yuk s 20000", 120)
+    vm.run(f"coklu 16 yuk 200000", 240)
+    expect_in("hâlâ ayakta", vm.run("echo hâlâ ayakta"))
+
+
+@test
+def zamanlayici(t):
+    """Zamanlayıcı stresi: 4 makinede aynı anda kısa uykular + ağ (çok çekirdek yarışları)."""
+    # Uyumaya giden görev, kilit el değiştirirken başka işlemcide uyandırılıp aynı anda iki
+    # işlemcide çalışabiliyordu (v0.23'te düzeltildi; eski kernel bu testte neredeyse hep çöker).
+    # Makineler aynı anda koşar: Mac'teki işlemci rekabeti zamanlamaları karıştırır, yarış çıkar.
+    def one(i):
+        vm = t.vm(name=f"vm{i}", keep_others=True, ahci=blank_disk(t.path(f"disk{i}.img"), 64), nic="rtl8139")
+        vm.boot()
+        for _ in range(3):
+            expect_in("5 yanıt", vm.run("ping 10.0.2.2 5", 30))
+        vm.run("coklu 8 yuk s 3000", 60)
+        expect_in("sağlam", vm.run("echo sağlam"))
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        for f in [ex.submit(one, i) for i in range(4)]:
+            f.result()
+
+
+@test
+def koruma(t):
+    """Bellek koruması: kural çiğneyen programlar sonlandırılır, kernel ayakta kalır."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    for m in ["oku", "yaz", "null", "cli", "syscall"]:
+        out = vm.run(f"hata {m}", 30)
+        expect("bunu görmemelisin" not in out, f"hata {m}: koruma çalışmadı:\n{out}")
+        expect_in("sonlandırıldı", out + vm.text()[-400:], f"hata {m} çıktısı")
+    expect_in("ayakta", vm.run("echo ayakta"))
+
+
+@test
+def uefi(t):
+    """UEFI açılış (OVMF): kabuk açılır, 4 çekirdek çalışır."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), uefi=True)
+    log = vm.boot(150)
+    expect_in("Çok çekirdek: 4 işlemci", log)
+    expect_in("uefi-ok", vm.run("echo uefi-ok"))
+
+
+# ---------------------------------------------------------------------------------------------
+# Çalıştırıcı
+# ---------------------------------------------------------------------------------------------
+
+class Ctx:
+    def __init__(self, name, is_online):
+        self.name = name
+        self.dir = os.path.join(OUT, name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+        os.makedirs(self.dir)
+        self.vms = []
+        self.notes = []
+        self.online = is_online
+
+    def path(self, p):
+        return os.path.join(self.dir, p)
+
+    def vm(self, name="vm", keep_others=False, **kw):
+        for v in self.vms:                 # aynı diskleri kullanan eski makineyi kapat
+            if not keep_others and v.proc.poll() is None and name != v.name:
+                v.stop()
+        v = VM(self.dir, name, **kw)
+        self.vms.append(v)
+        return v
+
+    def note(self, s):
+        self.notes.append(s)
+
+    def close(self):
+        for v in self.vms:
+            try:
+                v.stop()
+            except Exception:
+                pass
+
+
+def run_one(fn, is_online):
+    t = Ctx(fn.__name__, is_online)
+    start = time.time()
+    try:
+        fn(t)
+        status, detail = "GEÇTİ", ""
+    except Skip as e:
+        status, detail = "ATLANDI", str(e)
+    except TestFail as e:
+        status, detail = "KALDI", str(e)
+    except Exception:
+        status, detail = "KALDI", traceback.format_exc()
+    finally:
+        t.close()
+    return fn, status, detail, time.time() - start, t.notes
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AnkaOS otomatik testleri")
+    ap.add_argument("names", nargs="*", help="sadece adı bunları içeren testler")
+    ap.add_argument("-j", type=int, default=3, help="aynı anda çalışacak sanal makine (varsayılan 3)")
+    ap.add_argument("-l", action="store_true", help="testleri listele")
+    a = ap.parse_args()
+    if a.l:
+        for fn in TESTS:
+            print(f"  {fn.__name__:12} {fn.__doc__.strip()}")
+        return 0
+    tests = [fn for fn in TESTS if not a.names or any(n in fn.__name__ for n in a.names)]
+    if not tests:
+        print("Eşleşen test yok (liste: -l)")
+        return 2
+    if not os.path.exists(ISO):
+        print("anka.iso yok: önce make")
+        return 2
+    is_online = online()
+    print(f"AnkaOS testleri: {len(tests)} test, aynı anda {a.j} sanal makine"
+          f"{'' if is_online else ' (internet yok: DNS/HTTPS adımları atlanır)'}\n")
+    signal.signal(signal.SIGINT, lambda *x: os._exit(130))
+    t0 = time.time()
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
+        futs = [ex.submit(run_one, fn, is_online) for fn in tests]
+        for f in concurrent.futures.as_completed(futs):
+            fn, status, detail, dur, notes = f.result()
+            results.append((fn, status))
+            mark = {"GEÇTİ": "\033[32mGEÇTİ\033[0m", "KALDI": "\033[31mKALDI\033[0m"}.get(status, "\033[33mATLANDI\033[0m")
+            print(f"  {mark}  {fn.__name__:12} {dur:5.1f} sn  {fn.__doc__.strip().split(':')[0]}")
+            for n in notes:
+                print(f"           · {n}")
+            if detail:
+                print("           " + detail.replace("\n", "\n           ")[:3000])
+                if status == "KALDI":
+                    print(f"           loglar: {os.path.relpath(os.path.join(OUT, fn.__name__), ROOT)}/")
+    failed = [fn.__name__ for fn, s in results if s == "KALDI"]
+    print(f"\n{len(results) - len(failed)}/{len(results)} test geçti, {time.time() - t0:.0f} sn"
+          + (f"  — kalanlar: {' '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
