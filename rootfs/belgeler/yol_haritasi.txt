@@ -22,3 +22,4 @@ AnkaOS yol haritası
 [x] USB klavye ve fare (xHCI, hub, tak-çıkar)
 [x] NVMe SSD desteği
 [x] Tam çok çekirdek: programlar tüm çekirdeklerde paralel
+[x] Uygulamalar: duzenle, dosyalar, hesap

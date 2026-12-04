@@ -52,7 +52,13 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
 - `ucus`: **Anka Uçuşu** — yukarı/aşağı ok (W/S) ile ankayı yönet, mavi kıvılcımları topla, kırmızı
   meteorlardan kaç; zamanla hızlanır, rekor `/ev/ucus_rekor.txt`'de saklanır.
 - `cizim`: fareyle boyama; renkler (1-8), fırça (+/-), Temizle, Kaydet (`/ev/cizim.ppm`).
-Kabukta `ucus &` gibi arka planda başlatılabilir.
+- `duzenle [dosya]`: metin düzenleyici — Türkçe karakterler, satır numaraları, Ctrl+S kaydet, Ctrl+F ara
+  (Enter: sonraki), Ctrl+G satıra git, Ctrl+K satırı kes / Ctrl+U yapıştır, fareyle imleç, Ctrl+Q çık.
+- `dosyalar [klasör]`: dosya yöneticisi — Enter / çift tık açar (klasör, `/bin`'de program, diğerleri
+  düzenleyicide), Backspace üst klasör, Ctrl+N yeni klasör, Delete sil (onaylı).
+- `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
+Hepsi üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Uçuş** düğmelerinden de açılır; kabukta
+`ucus &` gibi arka planda başlatılabilir.
 
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
 `komut > dosya`, `komut >> dosya`. Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar,
@@ -206,6 +212,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Uygulamalar: metin düzenleyici (`duzenle`), dosya yöneticisi (`dosyalar`), hesap makinesi (`hesap`), üst çubuktan başlatma
 - [x] NVMe SSD sürücüsü, ortak disk katmanı (kalıcılık ve FAT32 NVMe'de de çalışır)
 - [x] USB: xHCI sürücüsü, USB klavye/fare (yazılımla tuş tekrarı), USB 2 hub'ları, tak-çıkar (`usb`)
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma

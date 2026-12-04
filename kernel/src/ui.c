@@ -15,6 +15,8 @@
 #include "irq.h"
 #include "smp.h"
 #include "uwin.h"
+#include "process.h"
+#include "vfs.h"
 
 #define COLOR_SKY_TOP    0x1B1F3B
 #define COLOR_SKY_BOTTOM 0xE85D04
@@ -38,6 +40,19 @@ static struct window *term_win, *sys_win, *about_win;
 enum app { APP_TERMINAL, APP_SISTEM, APP_HAKKINDA, APP_COUNT };
 static const char *app_labels[APP_COUNT] = { "Terminal", "Sistem", "Hakkında" };
 static int64_t app_x0[APP_COUNT], app_x1[APP_COUNT];
+
+// Kullanıcı programlarını başlatan düğmeler (üst çubukta, ayraçtan sonra)
+struct launcher { const char *label, *path, *arg; };
+static const struct launcher launchers[] = {
+    { "Dosyalar", "/bin/dosyalar", "/ev" },
+    { "Düzenle",  "/bin/duzenle",  NULL },
+    { "Hesap",    "/bin/hesap",    NULL },
+    { "Çizim",    "/bin/cizim",    NULL },
+    { "Uçuş",     "/bin/ucus",     NULL },
+};
+#define LAUNCH_COUNT (int)(sizeof launchers / sizeof launchers[0])
+static int64_t launch_x0[LAUNCH_COUNT], launch_x1[LAUNCH_COUNT];
+static volatile int pending_launch = -1;   // tıklanan düğme: GUI kilidi dışında başlatılır
 
 static struct window *app_window(enum app a) {
     return a == APP_TERMINAL ? term_win : a == APP_SISTEM ? sys_win : about_win;
@@ -75,6 +90,16 @@ static void draw_topbar(void) {
         surf_text(bg, x + 10, ty, app_labels[a], open ? UI_COLOR_TEXT : COLOR_DIM, GFX_TRANSPARENT);
         if (open) surf_fill(bg, x + 10, WM_TOPBAR_H - 5, tw, 2, focused ? UI_COLOR_ANKA : COLOR_DIM);
         x = app_x1[a] + 4;
+    }
+    // Ayraç + program düğmeleri
+    surf_fill(bg, x + 6, 7, 1, WM_TOPBAR_H - 14, COLOR_DIM);
+    x += 14;
+    for (int i = 0; i < LAUNCH_COUNT; i++) {
+        int64_t tw = gfx_text_width(launchers[i].label);
+        launch_x0[i] = x;
+        launch_x1[i] = x + tw + 20;
+        surf_text(bg, x + 10, ty, launchers[i].label, UI_COLOR_ANKA, GFX_TRANSPARENT);
+        x = launch_x1[i] + 2;
     }
     wm_invalidate((struct rect){ 0, 0, bg->w, WM_TOPBAR_H });
     draw_clock(true);
@@ -218,6 +243,8 @@ static struct window *open_app(enum app a) {
 }
 
 static void topbar_click(int64_t x) {
+    for (int i = 0; i < LAUNCH_COUNT; i++)
+        if (x >= launch_x0[i] && x < launch_x1[i]) { pending_launch = i; return; }
     for (int a = 0; a < APP_COUNT; a++) {
         if (x < app_x0[a] || x >= app_x1[a]) continue;
         struct window *w = app_window((enum app)a);
@@ -310,9 +337,23 @@ void ui_poll(void) {
 }
 
 // UI görevi: fare, saat ve canlı pencereler shell ne yaparsa yapsın akmaya devam eder
+// Üst çubuktan tıklanan programı başlatır (ebeveyni yok: durum kaydı program bitince kendini siler)
+static void launch(int i) {
+    struct proc_status *st = kzalloc(sizeof *st);
+    if (!st) return;
+    st->heap_allocated = true;
+    char *argv[2] = { (char *)launchers[i].path + 5, (char *)launchers[i].arg };
+    const char *err = NULL;
+    struct task *t = process_spawn(launchers[i].path, launchers[i].arg ? 2 : 1, argv, vfs_root(), st, &err, NULL, -1, -1);
+    if (!t) { kfree(st); klog_warn("%s başlatılamadı: %s", launchers[i].label, err ? err : "?"); return; }
+    st->orphaned = true;
+}
+
 void ui_task(void *arg) {
     (void)arg;
     for (;;) {
+        int l = pending_launch;
+        if (l >= 0) { pending_launch = -1; launch(l); }
         ui_poll();
         task_sleep_ms(5);
     }

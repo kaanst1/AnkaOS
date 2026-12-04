@@ -29,7 +29,7 @@ void cv_disc(struct canvas *c, int cx, int cy, int r, uint32_t color) {
             }
 }
 
-static uint32_t next_cp(const char **sp) {
+uint32_t utf8_next(const char **sp) {
     const unsigned char *s = (const unsigned char *)*sp;
     uint32_t cp;
     int extra;
@@ -47,8 +47,12 @@ static uint32_t next_cp(const char **sp) {
 
 int cv_text(struct canvas *c, int x, int y, const char *s, uint32_t color, int scale) {
     int start = x;
+    if (scale == 1) {
+        while (*s) { cv_glyph(c, x, y, utf8_next(&s), color); x += FONT_WIDTH; }
+        return x - start;
+    }
     while (*s) {
-        const uint8_t *g = font_glyph(next_cp(&s));
+        const uint8_t *g = font_glyph(utf8_next(&s));
         for (int row = 0; row < FONT_HEIGHT; row++)
             for (int col = 0; col < FONT_WIDTH; col++)
                 if (g[row] & (0x80 >> col)) cv_fill(c, x + col * scale, y + row * scale, scale, scale, color);
@@ -59,6 +63,29 @@ int cv_text(struct canvas *c, int x, int y, const char *s, uint32_t color, int s
 
 int cv_text_width(const char *s, int scale) {
     int n = 0;
-    while (*s) { next_cp(&s); n++; }
+    while (*s) { utf8_next(&s); n++; }
     return n * FONT_WIDTH * scale;
+}
+
+void cv_glyph(struct canvas *c, int x, int y, uint32_t cp, uint32_t fg) {
+    const uint8_t *g = font_glyph(cp);
+    for (int row = 0; row < FONT_HEIGHT; row++) {
+        int py = y + row;
+        if (py < 0 || py >= c->h) continue;
+        uint8_t bits = g[row];
+        if (!bits) continue;
+        uint32_t *line = c->px + py * c->w;
+        for (int col = 0; col < FONT_WIDTH; col++)
+            if (bits & (0x80 >> col)) {
+                int px = x + col;
+                if (px >= 0 && px < c->w) line[px] = fg;
+            }
+    }
+}
+
+int utf8_put(char *o, uint32_t cp) {
+    if (cp < 0x80) { o[0] = (char)cp; return 1; }
+    if (cp < 0x800) { o[0] = (char)(0xC0 | cp >> 6); o[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    o[0] = (char)(0xE0 | cp >> 12); o[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); o[2] = (char)(0x80 | (cp & 0x3F));
+    return 3;
 }

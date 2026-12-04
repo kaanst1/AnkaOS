@@ -66,6 +66,11 @@
 #define TUS_ASAGI  0xE001
 #define TUS_SOL    0xE002
 #define TUS_SAG    0xE003
+#define TUS_BAS    0xE004   // Home
+#define TUS_SON    0xE005   // End
+#define TUS_SIL    0xE006   // Delete
+#define TUS_SAYFA_YUKARI 0xE007
+#define TUS_SAYFA_ASAGI  0xE008
 
 static inline long syscall4(long n, long a, long b, long c, long d) {
     long r;
@@ -223,6 +228,9 @@ void cv_fill(struct canvas *c, int x, int y, int w, int h, uint32_t color);
 void cv_disc(struct canvas *c, int cx, int cy, int r, uint32_t color);
 int cv_text(struct canvas *c, int x, int y, const char *utf8, uint32_t color, int scale);  // genişlik
 int cv_text_width(const char *utf8, int scale);
+void cv_glyph(struct canvas *c, int x, int y, uint32_t codepoint, uint32_t fg);   // tek karakter (8x16), hızlı
+uint32_t utf8_next(const char **s);                                              // UTF-8'den sonraki kod noktası
+int utf8_put(char *out, uint32_t cp);                                            // kod noktasını yazar, bayt sayısı
 
 // Renkler
 #define RENK_NORMAL  0xE0DED4
