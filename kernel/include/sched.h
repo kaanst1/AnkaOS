@@ -25,6 +25,7 @@ struct task {
     uint64_t brk_start, brk_end;    // kullanıcı heap'i (sbrk)
     struct handle *handles;         // açık soket/pipe tablosu (kullanıcı programları; handle.c)
     int stdin_h, stdout_h;          // -1: klavye/ekran, aksi halde handle numarası
+    int stderr_h;                   // -1: ekran, -2: stdout neredeyse orası (2>&1), aksi halde pipe handle'ı
     // Çok çekirdek
     bool is_idle;                   // işlemcinin boşta görevi (seçimde atlanır)
     int pin;                        // 0: herhangi, n: sadece n-1 numaralı işlemcide çalışır

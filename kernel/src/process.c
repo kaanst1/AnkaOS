@@ -180,6 +180,10 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     if (io_from && out_h >= 0) t->stdout_h = handle_dup_to(io_from, out_h, t);
     if (t->stdin_h < -1) t->stdin_h = -1;
     if (t->stdout_h < -1) t->stdout_h = -1;
+    // Standart hata ebeveynden devralınır (kabuk "2> dosya" / "2>&1" için kendi stderr'ini ayarlayıp başlatır)
+    if (io_from && io_from->stderr_h >= 0) t->stderr_h = handle_dup_to(io_from, io_from->stderr_h, t);
+    else if (io_from && io_from->stderr_h == -2) t->stderr_h = -2;
+    if (t->stderr_h < -2) t->stderr_h = -1;
     task_resume(t);
     return t;
 }

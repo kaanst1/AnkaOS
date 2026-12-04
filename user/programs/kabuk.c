@@ -25,7 +25,7 @@ static void color(uint32_t c) { set_color(c); }
 
 static void error(const char *cmd, const char *what, long err) {
     color(RENK_KIRMIZI);
-    printf("%s: %s: %s\n", cmd, what, strerror(err));
+    eprintf("%s: %s: %s\n", cmd, what, strerror(err));     // standart hata: 2> ile yönlendirilebilir
     color(RENK_NORMAL);
 }
 
@@ -104,38 +104,63 @@ static void add_history(void) {
     history[hist_count++] = copy;
 }
 
-// Boşluklardan böler; çift tırnak içi korunur. '|', '>' ve '>>' (tırnak dışında) ayrı token olur.
-static char op_pipe[] = "|", op_out[] = ">", op_app[] = ">>";
+// Komut satırını parçalar. Kurallar (sh'ye benzer):
+//   boşluk ayırır; 'tek tırnak' içi olduğu gibi; "çift tırnak" içinde \" ve \\ kaçışları;
+//   tırnak dışında \x tek karakteri korur; tırnaklar kelimenin ortasında da olabilir (a"b c"d -> ab cd).
+// Tırnak dışındaki | > >> 2> 2>> 2>&1 ve en sondaki & işleç olur (sabit işaretçiler: tırnaklı ">" metindir).
+static char op_pipe[] = "|", op_out[] = ">", op_app[] = ">>", op_bg[] = "&";
+static char op_err[] = "2>", op_err_app[] = "2>>", op_err_out[] = "2>&1";
+static char tokbuf[LINE_MAX * 2 + MAX_ARGS * 4];
+static const char *tok_error;
 
-static int tokenize(char *s, char **argv) {
+static bool is_op(const char *t) {
+    return t == op_pipe || t == op_out || t == op_app || t == op_bg || t == op_err || t == op_err_app || t == op_err_out;
+}
+
+static bool word_end(const char *s) {
+    return !*s || *s == ' ' || *s == '\t' || *s == '|' || *s == '>' || (*s == '&' && (s[1] == ' ' || !s[1]));
+}
+
+// < 0: sözdizimi hatası (tok_error)
+static int tokenize(const char *s, char **argv) {
     int argc = 0;
-    while (*s && argc < MAX_ARGS * 4) {
-        while (*s == ' ') s++;
+    size_t w = 0;
+    tok_error = NULL;
+    for (;;) {
+        while (*s == ' ' || *s == '\t') s++;
         if (!*s) break;
+        if (argc >= MAX_ARGS * 4) { tok_error = "çok fazla kelime"; return -1; }
         if (*s == '|') { argv[argc++] = op_pipe; s++; continue; }
-        if (*s == '>') {
-            bool app = s[1] == '>';
-            argv[argc++] = app ? op_app : op_out;
-            s += app ? 2 : 1;
+        if (*s == '>') { bool app = s[1] == '>'; argv[argc++] = app ? op_app : op_out; s += app ? 2 : 1; continue; }
+        if (s[0] == '2' && s[1] == '>') {
+            if (s[2] == '&' && s[3] == '1') { argv[argc++] = op_err_out; s += 4; }
+            else if (s[2] == '>') { argv[argc++] = op_err_app; s += 3; }
+            else { argv[argc++] = op_err; s += 2; }
             continue;
         }
-        if (*s == '"') {
-            argv[argc++] = ++s;
-            while (*s && *s != '"') s++;
-            if (*s) *s++ = '\0';
-        } else {
-            argv[argc++] = s;
-            while (*s && *s != ' ' && *s != '|' && *s != '>') s++;
-            if (*s == ' ') *s++ = '\0';
-            else if (*s) {          // ayırıcıya bitişik: kelimeyi bitir, ayırıcıyı koru
-                char c = *s;
-                *s = '\0';
-                // ayırıcıyı bir sonraki tura bırakmak için geçici bir kopyaya ihtiyaç yok:
-                // aynı yere geri koyup imleci ilerletmeden döngüye dön
-                if (c == '|') { argv[argc++] = op_pipe; s++; }
-                else { bool app = s[1] == '>'; argv[argc++] = app ? op_app : op_out; s += app ? 2 : 1; }
+        if (*s == '&' && (s[1] == ' ' || !s[1])) { argv[argc++] = op_bg; s++; continue; }
+        argv[argc++] = tokbuf + w;
+        while (!word_end(s)) {
+            if (w + 4 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
+            if (*s == '\'') {
+                for (s++; *s && *s != '\''; ) tokbuf[w++] = *s++;
+                if (!*s) { tok_error = "kapanmamış tek tırnak (')"; return -1; }
+                s++;
+            } else if (*s == '"') {
+                for (s++; *s && *s != '"'; ) {
+                    if (*s == '\\' && (s[1] == '"' || s[1] == '\\')) s++;
+                    tokbuf[w++] = *s++;
+                }
+                if (!*s) { tok_error = "kapanmamış çift tırnak (\")"; return -1; }
+                s++;
+            } else if (*s == '\\' && s[1]) {
+                tokbuf[w++] = s[1];
+                s += 2;
+            } else {
+                tokbuf[w++] = *s++;
             }
         }
+        tokbuf[w++] = '\0';
     }
     return argc;
 }
@@ -204,7 +229,7 @@ static void cmd_cat(int argc, char **argv) {
 static void cmd_echo(int argc, char **argv) {
     int redir = -1;
     for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], ">") || !strcmp(argv[i], ">>")) { redir = i; break; }
+        if (argv[i] == op_out || argv[i] == op_app) { redir = i; break; }
     int end = redir < 0 ? argc : redir;
     char out[LINE_MAX + 2];
     size_t n = 0;
@@ -217,7 +242,7 @@ static void cmd_echo(int argc, char **argv) {
     out[n++] = '\n';
     if (redir < 0) { write(out, n); return; }
     if (redir + 1 >= argc) { eprintf("Kullanım: echo metin > dosya\n"); return; }
-    long r = file_write(argv[redir + 1], out, n, argv[redir][1] == '>');
+    long r = file_write(argv[redir + 1], out, n, argv[redir] == op_app);
     if (r < 0) error("echo", argv[redir + 1], r);
 }
 
@@ -369,6 +394,8 @@ static const char *builtins[][2] = {
     { "kill",    "görevi durdur: kill <id>" },
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
     { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
+    { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
+    { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -432,7 +459,7 @@ static bool run_internal(int argc, char **argv);
 static bool execute(int argc, char **argv) {
     const char *c = argv[0];
     bool background = false;
-    if (argc > 1 && !strcmp(argv[argc - 1], "&")) { background = true; argc--; }
+    if (argc > 1 && argv[argc - 1] == op_bg) { background = true; argc--; }
 
     if (!strcmp(c, "exit") || !strcmp(c, "çık")) return false;
     char path[300];
@@ -492,6 +519,25 @@ static void run_pipeline(char **tok, int ntok) {
     int stage_argc[MAX_STAGES + 1], n = 0;
     char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
 
+    // Standart hata yönlendirmeleri (hattın herhangi bir yerinde, tüm hatta uygulanır)
+    const char *err_file = NULL;
+    bool err_app = false, err_to_out = false;
+    int m = 0;
+    for (int i = 0; i < ntok; i++) {
+        if (tok[i] == op_err || tok[i] == op_err_app) {
+            if (i + 1 >= ntok || is_op(tok[i + 1])) { eprintf("Kullanım: komut 2> dosya\n"); return; }
+            err_file = tok[i + 1];
+            err_app = tok[i] == op_err_app;
+            i++;
+            continue;
+        }
+        if (tok[i] == op_err_out) { err_to_out = true; continue; }
+        if (tok[i] == op_bg) { eprintf("kabuk: & boru hattı ve yönlendirmelerle birlikte desteklenmiyor\n"); return; }
+        tok[m++] = tok[i];
+    }
+    ntok = m;
+    if (!ntok) { eprintf("Boru hattı sözdizimi hatası\n"); return; }
+
     // Aşamalara böl ve sondaki yönlendirmeyi ayır
     int start = 0;
     for (int i = 0; i <= ntok; i++) {
@@ -526,6 +572,21 @@ static void run_pipeline(char **tok, int ntok) {
     for (int i = 0; i < n - 1; i++) {
         if (pipe(pipes[i]) < 0) { printf("pipe oluşturulamadı\n"); return; }
     }
+    // 2> dosya: hata çıktısını bir 'yaz' sürecine boru ile ver; aşamalar kabuğun stderr'ini devralır
+    int ep[2] = { -1, -1 };
+    long err_pid = -1;
+    if (err_file) {
+        char yp[300];
+        char *ea[4] = { "yaz", (char *)err_file, err_app ? "-a" : NULL, NULL };
+        if (!program_path("yaz", yp, sizeof yp) || pipe(ep) < 0) { eprintf("kabuk: 2> için boru kurulamadı\n"); return; }
+        err_pid = spawn_io(yp, ea, err_app ? 3 : 2, ep[0], -1);
+        close(ep[0]);
+        if (err_pid < 0) { close(ep[1]); error("yaz", err_file, err_pid); return; }
+        set_stderr(ep[1]);
+    } else if (err_to_out) {
+        set_stderr(-2);
+    }
+
     long pids[MAX_STAGES + 1];
     int alive = 0;
     for (int i = internal0 ? 1 : 0; i < n; i++) {
@@ -553,6 +614,8 @@ static void run_pipeline(char **tok, int ntok) {
         set_stdout(-1);
         if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
     }
+    set_stderr(-1);
+    if (ep[1] >= 0) close(ep[1]);     // hata borusunun kabuktaki ucu: aşamalar bitince 'yaz' EOF görür
 
     // Hepsini bekle; Ctrl+C hepsini durdurur
     bool interrupted = false;
@@ -573,6 +636,7 @@ static void run_pipeline(char **tok, int ntok) {
         }
         if (alive) sleep_ms(5);
     }
+    if (err_pid > 0) wait_pid(err_pid, true);    // hata dosyası tamamen yazılsın
     if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
     int last = codes[n - 1];
     if (last != 0 && last != 141 && !interrupted) {
@@ -592,13 +656,12 @@ int main(void) {
         prompt();
         if (!read_line()) continue;
         add_history();
-        char work[LINE_MAX + 1];
-        memcpy(work, line, line_len + 1);
         char *argv[MAX_ARGS * 4];
-        int argc = tokenize(work, argv);
+        int argc = tokenize(line, argv);
+        if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); continue; }
         if (argc == 0) continue;
         bool piped = false;
-        for (int i = 0; i < argc; i++) if (argv[i] == op_pipe || argv[i] == op_out || argv[i] == op_app) piped = true;
+        for (int i = 0; i < argc; i++) if (is_op(argv[i]) && !(argv[i] == op_bg && i == argc - 1)) piped = true;
         if (piped) { run_pipeline(argv, argc); continue; }
         if (argc > MAX_ARGS) argc = MAX_ARGS;
         if (!execute(argc, argv)) break;

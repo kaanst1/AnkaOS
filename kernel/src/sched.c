@@ -98,7 +98,7 @@ void sched_init(void) {
     boot_task.id = 0;
     copy_name(boot_task.name, "init");
     boot_task.state = TASK_RUNNING;
-    boot_task.stdin_h = boot_task.stdout_h = -1;
+    boot_task.stdin_h = boot_task.stdout_h = boot_task.stderr_h = -1;
     boot_task.running_on = 1;
     boot_task.next = &boot_task;
     cpus[0].current = &boot_task;
@@ -123,7 +123,7 @@ void sched_init_ap(int cpu) {
     t->id = next_id++;
     ksnprintf(t->name, sizeof t->name, "idle%d", cpu);
     t->state = TASK_RUNNING;
-    t->stdin_h = t->stdout_h = -1;
+    t->stdin_h = t->stdout_h = t->stderr_h = -1;
     t->is_idle = true;
     t->pin = cpu + 1;
     t->running_on = cpu + 1;
@@ -169,7 +169,7 @@ static struct task *create(const char *name, task_fn fn, void *arg, bool killabl
 
     copy_name(t->name, name);
     t->state = TASK_SUSPENDED;
-    t->stdin_h = t->stdout_h = -1;
+    t->stdin_h = t->stdout_h = t->stderr_h = -1;
     t->killable = killable;
     t->created_tick = timer_ticks();
 

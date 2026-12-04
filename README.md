@@ -41,6 +41,11 @@ imajı oluşturup QEMU'ya SATA disk olarak bağlar. Değişiklikler 2 saniye iç
 (`sync` ile hemen); `kapat` kaydedip kapatır. İlk açılışta disk boşsa `rootfs/` içeriği (initrd) ile
 biçimlendirilir. `disk` durum gösterir, `disk sifirla evet` diski sıfırlar, `make disk-reset` imajı siler.
 
+**Kabuk sözdizimi:** boru `a | b | c`, çıktı `> dosya` / `>> dosya`, hata çıktısı `2> dosya` / `2>> dosya`,
+ikisi birlikte `komut > dosya 2>&1` (ya da `komut 2>&1 | bul hata`), arka plan `komut &`. Boşluklu adlar
+için tırnak: `cat "/ev/a (2)/not.txt"`, `'tek tırnak içi olduğu gibi'`, çift tırnakta `\"` kaçışı, tırnak dışında
+`\ ` (ters bölü + karakter). Tırnaklı işaretler metindir: `echo "a > b"`.
+
 **FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
 `brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
 ve yazılır; Mac'ten `mdir -i anka-fat.img ::`, `mcopy -i anka-fat.img dosya ::/` ile erişilebilir. `fat`
@@ -255,6 +260,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
+- [x] Kabukta tırnak/kaçış ve `2>`, `2>>`, `2>&1` (kernel'de görev başına stderr, çocuklar devralır)
 - [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları
 - [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)
 - [x] Ses: Intel HDA, karıştırıcı, `ses_ton`/`ses_pcm`, `piyano`, WAV çalar (`cal`), oyunda efektler

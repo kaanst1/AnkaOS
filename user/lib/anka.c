@@ -38,6 +38,7 @@ int pipe(int ends[2]) { return (int)syscall1(SYS_PIPE, (long)ends); }
 long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (long)b, (long)m, nb); }
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
+int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool ses_var(void) { return syscall1(SYS_SOUND, 4) == 1; }
 int ses_ton(int f, int ms, int v, int w, int d) { return (int)syscall5(SYS_SOUND, 0, f, ms, (v & 0xFF) | (w & 0xFF) << 8, d); }

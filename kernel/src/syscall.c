@@ -80,10 +80,15 @@ static bool copy_user_string(uint64_t uptr, char *out, size_t max) {
     return false;   // çok uzun
 }
 
-// stream 0: standart çıktı (pipe'a yönlendirilmiş olabilir), 2: standart hata (her zaman ekrana)
+// stream 0: standart çıktı, 2: standart hata (varsayılan ekran; kabuk 2> ile pipe'a, 2>&1 ile stdout'a yönlendirebilir)
 static int64_t sys_write(uint64_t buf, uint64_t len, uint64_t stream) {
     if (len > 1 << 20 || !vmm_user_ok(buf, len, false)) return EFAULT;
     struct task *t = task_current();
+    if (stream == 2 && t->stderr_h >= 0) {
+        struct handle *h = handle_get(t, t->stderr_h, H_PIPE_W);
+        return h ? pipe_write(h->obj, (const void *)buf, len) : EBADF;
+    }
+    if (stream == 2 && t->stderr_h == -2) stream = 0;           // 2>&1
     if (t->stdout_h >= 0 && stream != 2) {                     // çıktı bir pipe'a yönlendirilmiş
         struct handle *h = handle_get(t, t->stdout_h, H_PIPE_W);
         return h ? pipe_write(h->obj, (const void *)buf, len) : EBADF;
@@ -473,6 +478,13 @@ static int64_t sys_read(int64_t h, uint64_t buf, uint64_t max, uint64_t nonblock
     return r;
 }
 
+static int64_t sys_set_stderr(int64_t h) {
+    struct task *t = task_current();
+    if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
+    t->stderr_h = h < -2 ? -1 : (int)h;
+    return 0;
+}
+
 static int64_t sys_set_stdout(int64_t h) {
     struct task *t = task_current();
     if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
@@ -677,6 +689,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
     case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
     case SYS_SOUND:      r = sys_sound(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
+    case SYS_SET_STDERR: r = sys_set_stderr((int64_t)f->rdi); break;
     case SYS_SETTING:    r = sys_setting(f->rdi, f->rsi, f->rdx, f->r10); break;
     default:             r = EINVAL; break;
     }

@@ -56,6 +56,7 @@ int handle_close(struct task *t, int h) {
     else pipe_release(e.obj, e.type);
     if (t->stdin_h == h) t->stdin_h = -1;
     if (t->stdout_h == h) t->stdout_h = -1;
+    if (t->stderr_h == h) t->stderr_h = -1;
     return 0;
 }
 

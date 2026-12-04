@@ -48,6 +48,7 @@
 #define SYS_STDOUT_TTY  39
 #define SYS_SOUND       40
 #define SYS_SETTING     41
+#define SYS_SET_STDERR  42
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -185,6 +186,7 @@ int ayar_yaz(const char *ad, const char *deger);          // 0 başarılı, -1 b
 int ayar_bilgi(int i, struct anka_setting *out);          // i. ayar; -1: yok
 bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
 int set_stdout(int h);                                    // -1: ekran
+int set_stderr(int h);                                    // -1: ekran, -2: stdout'u izle (2>&1); çocuklar devralır
 bool ctrl_c_pressed(void);
 int get_random(void *buf, size_t len);    // 1: donanım kaynağı (RDRAND), 0: zayıf yedek
 

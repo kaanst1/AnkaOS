@@ -350,7 +350,7 @@ def acilis(t):
 
 @test
 def kabuk(t):
-    """Kabuk: dosya komutları, boru (|), yönlendirme (>, >>), stderr ayrımı, Türkçe karakter."""
+    """Kabuk: dosya komutları, boru, yönlendirme (>, >>, 2>, 2>>, 2>&1), tırnak/kaçış, Türkçe karakter."""
     vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
     vm.boot()
     expect_in("merhaba dünya", vm.run("echo merhaba dünya"))
@@ -380,6 +380,23 @@ def kabuk(t):
     out = vm.run("coklu | say")
     expect_in("Kullanım", out)
     expect_in("0 satır", out)
+    # Tırnaklar ve kaçışlar: boşluklu adlar, tırnaklı işleçler metindir
+    vm.run('mkdir "/ev/a (2)"')
+    vm.run("echo içerik > '/ev/a (2)/not.txt'")
+    expect_in("içerik", vm.run("cat /ev/a\\ \\(2\\)/not.txt"))
+    expect_in("1 satır, 3 kelime", vm.run('echo "tırnak > içinde" | say'))
+    expect(vm.run('echo a"b c"d').strip() == "ab cd", "kelime içi tırnak")
+    expect(vm.run("echo 'tek \"çift\" içinde'").strip() == 'tek "çift" içinde', "tek tırnak")
+    expect(vm.run('echo "k: \\"x\\""').strip() == 'k: "x"', "çift tırnakta kaçış")
+    expect_in("kapanmamış çift tırnak", vm.run('echo "yarım'))
+    # Standart hata yönlendirmesi: 2>, 2>>, 2>&1
+    expect(vm.run("cat /yok.txt 2> /tmp/h.txt").strip() == "", "2> ekrana yazmamalı")
+    vm.run("cat /yok2.txt 2>> /tmp/h.txt")
+    out = vm.run("cat /tmp/h.txt")
+    expect("/yok.txt" in out and "/yok2.txt" in out, f"2> / 2>> dosyası:\n{out}")
+    expect_in("1 satır", vm.run("cal /yok.wav 2>&1 | say"))
+    vm.run("cal /yok.wav > /tmp/o.txt 2>&1")
+    expect_in("cal:", vm.run("cat /tmp/o.txt"))
     # Ctrl+C ile uzun süren programı durdur
     start = len(vm.text())
     vm.send("yuk 900000000\r")
