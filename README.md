@@ -56,8 +56,12 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
   (Enter: sonraki), Ctrl+G satıra git, Ctrl+K satırı kes / Ctrl+U yapıştır, fareyle imleç, Ctrl+Q çık.
 - `dosyalar [klasör]`: dosya yöneticisi — Enter / çift tık açar (klasör, `/bin`'de program, diğerleri
   düzenleyicide), Backspace üst klasör, Ctrl+N yeni klasör, Delete sil (onaylı).
+- `piyano`: iki oktav piyano (fare ya da a s d f g h j k l ş i / w e t y u o p).
+- `cal <dosya.wav>`: WAV çalar (8/16 bit, mono/stereo, her örnekleme hızı); örnek: `cal /sistem/ses/ornek.wav`.
 - `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
-Hepsi üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Uçuş** düğmelerinden de açılır; kabukta
+**Ses:** Intel HDA sürücüsü; `make run` sesi Mac'in hoparlörüne verir. `ses test` kısa bir melodi çalar,
+`ses 50` ana sesi ayarlar; oyunda ses efektleri var. Programlar `ses_ton()` / `ses_pcm()` ile ses çalar.
+Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / Uçuş** düğmelerinden de açılır; kabukta
 `ucus &` gibi arka planda başlatılabilir.
 
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
@@ -169,6 +173,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/mouse.c` | PS/2 fare (IRQ12) |
 | `kernel/src/disk.c` | Blok aygıt katmanı: SATA ve NVMe disklerini tek listede toplar (512 baytlık sektörler) |
 | `kernel/src/nvme.c` | NVMe sürücüsü: yönetim + G/Ç kuyrukları, PRP listeleri, 4K bloklarda oku-değiştir-yaz |
+| `kernel/src/hda.c` | Ses: Intel HDA (CORB/RIRB, codec yolu bulma, DMA akışı), yazılım karıştırıcı (ton + PCM, 48 kHz) |
 | `kernel/src/xhci.c` | USB: xHCI denetleyici, aygıt sayımı, hub'lar, tak-çıkar, HID klavye/fare (boot protokolü) |
 | `kernel/src/rtc.c` | CMOS gerçek zamanlı saat |
 | `kernel/src/pmm.c` | Fiziksel bellek: Limine bellek haritası + bitmap, 4 KiB sayfalar |
@@ -212,6 +217,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Ses: Intel HDA, karıştırıcı, `ses_ton`/`ses_pcm`, `piyano`, WAV çalar (`cal`), oyunda efektler
 - [x] Uygulamalar: metin düzenleyici (`duzenle`), dosya yöneticisi (`dosyalar`), hesap makinesi (`hesap`), üst çubuktan başlatma
 - [x] NVMe SSD sürücüsü, ortak disk katmanı (kalıcılık ve FAT32 NVMe'de de çalışır)
 - [x] USB: xHCI sürücüsü, USB klavye/fare (yazılımla tuş tekrarı), USB 2 hub'ları, tak-çıkar (`usb`)

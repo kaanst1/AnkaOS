@@ -78,13 +78,20 @@ static void update(void) {
         int dx = o->x / FP - bx, dy = o->y / FP - by, rr = o->r + 10;
         if (dx * dx + dy * dy > rr * rr) continue;
         o->alive = false;
-        if (o->spark) score += 10;
-        else if (invuln == 0) {
+        if (o->spark) {
+            score += 10;
+            ses_ton(1320, 60, 35, DALGA_SINUS, 0);              // kıvılcım: iki parlak nota
+            ses_ton(1760, 90, 35, DALGA_SINUS, 60);
+        } else if (invuln == 0) {
             lives--;
             invuln = 45;                                         // 1.5 sn dokunulmazlık
+            ses_ton(110, 220, 55, DALGA_GURULTU, 0);             // çarpma: gürültü + alçak ton
+            ses_ton(90, 220, 45, DALGA_KARE, 0);
             if (lives <= 0) {
                 state = 2;
                 if (score > best) { best = score; save_best(); }
+                static const int down[] = { 659, 523, 392, 262 };   // oyun bitti: inen melodi
+                for (int k = 0; k < 4; k++) ses_ton(down[k], 160, 45, DALGA_KARE, 250 + k * 180);
             }
         }
     }
@@ -177,7 +184,7 @@ int main(void) {
             if (ev.type != EV_KEY) continue;
             uint32_t k = (uint32_t)ev.a;
             if (k == 27) return 0;                                   // Esc
-            if (state == 0 && k == ' ') state = 1;
+            if (state == 0 && k == ' ') { state = 1; ses_ton(784, 80, 35, DALGA_KARE, 0); ses_ton(1047, 120, 35, DALGA_KARE, 90); }
             else if (state == 2 && (k == 'r' || k == 'R')) { reset(); state = 1; }
             else if (state == 1) {
                 if (k == TUS_YUKARI || k == 'w' || k == 'W') target_y -= 36 * FP;

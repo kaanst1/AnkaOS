@@ -46,6 +46,7 @@
 #define SYS_WIN_DRAW    37
 #define SYS_WIN_EVENT   38
 #define SYS_STDOUT_TTY  39
+#define SYS_SOUND       40
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -160,6 +161,15 @@ void netinfo(struct anka_netinfo *out);
 int pipe(int ends[2]);                                    // ends[0] okuma, ends[1] yazma
 long read(int h, void *buf, size_t max, bool nonblock);   // h = -1: stdin. 0 EOF, -11 veri yok
 long read_stdin(void *buf, size_t max);                   // bekleyerek
+// Ses (bekleme yapmaz; sesler kernel'de karıştırılır)
+#define DALGA_SINUS 0
+#define DALGA_KARE  1
+#define DALGA_GURULTU 2
+bool ses_var(void);
+int ses_ton(int frekans, int ms, int ses, int dalga, int gecikme_ms);    // ses 0-100
+int ses_pcm(const void *veri, size_t bayt, int hiz, int bit, int kanal, int ses);  // arka arkaya sıralanır
+int ses_kalan_ms(void);                                                   // sıradaki PCM'in kalan süresi
+void ses_sustur(void);
 bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
 int set_stdout(int h);                                    // -1: ekran
 bool ctrl_c_pressed(void);

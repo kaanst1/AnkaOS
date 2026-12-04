@@ -28,6 +28,7 @@
 #include "uwin.h"
 #include "usb.h"
 #include "nvme.h"
+#include "sound.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -656,6 +657,32 @@ static void cmd_disk(int argc, char **argv) {
     kprintf("  durum            %s\n", si.dirty ? "kaydedilmemiş değişiklik var" : "diskle aynı");
 }
 
+static void cmd_ses(int argc, char **argv) {
+    if (!sound_ready()) { kprintf("Ses kartı yok (QEMU: -device intel-hda -device hda-output)\n"); return; }
+    if (argc >= 2 && streq(argv[1], "test")) {
+        // Do-mi-sol-do arpej + akor
+        static const uint32_t notes[] = { 523, 659, 784, 1047 };
+        for (int i = 0; i < 4; i++) sound_tone(notes[i], 180, 60, SOUND_SINE, (uint32_t)i * 200);
+        for (int i = 0; i < 3; i++) sound_tone(notes[i], 600, 40, SOUND_SINE, 850);
+        kprintf("Melodi çalınıyor (do-mi-sol-do)\n");
+        return;
+    }
+    if (argc >= 2 && streq(argv[1], "bip")) { sound_tone(880, 150, 70, SOUND_SQUARE, 0); return; }
+    if (argc >= 2 && streq(argv[1], "sustur")) { sound_stop(); kprintf("Susturuldu\n"); return; }
+    if (argc >= 2 && argv[1][0] >= '0' && argv[1][0] <= '9') {
+        uint32_t v = 0;
+        for (const char *p = argv[1]; *p >= '0' && *p <= '9'; p++) v = v * 10 + (uint32_t)(*p - '0');
+        sound_set_master(v);
+        kprintf("Ana ses: %u%%\n", sound_get_master());
+        return;
+    }
+    struct sound_info si;
+    sound_get_info(&si);
+    kprintf("  Intel HDA, %s\n  çıkış: %s (pin %d -> DAC %d), 48 kHz 16 bit stereo\n", si.codec, si.pin_kind, si.out_nid, si.dac_nid);
+    kprintf("  ana ses %u%%, çalan ses %d, toplam %lu sn çalındı\n", sound_get_master(), sound_active_voices(), si.frames_played / 48000);
+    kprintf("  Kullanım: ses test | ses bip | ses <0-100> | ses sustur\n");
+}
+
 static void cmd_usb(int argc, char **argv) {
     (void)argc; (void)argv;
     struct usb_dev_info d[16];
@@ -1000,6 +1027,7 @@ static const struct command commands[] = {
     { "cekirdek","işlemciler: cekirdek [test [sınır]]", cmd_cekirdek },
     { "fat",     "FAT32 disk (/fat): fat [yaz]",       cmd_fat },
     { "usb",     "takılı USB aygıtları",               cmd_usb },
+    { "ses",     "ses: ses [test|bip|0-100|sustur]",   cmd_ses },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },
     { "dns",     "alan adı çöz: dns alan_adı",         cmd_dns },

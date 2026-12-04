@@ -26,6 +26,7 @@
 #include "smp.h"
 #include "usb.h"
 #include "nvme.h"
+#include "sound.h"
 #include "process.h"
 #include "net.h"
 
@@ -290,6 +291,13 @@ void kmain(void) {
 
     storage_init();      // PCI taraması burada yapılır
     if (!usb_init()) klog_warn("USB (xHCI) denetleyici bulunamadı");
+    if (sound_init()) {
+        struct sound_info si;
+        sound_get_info(&si);
+        klog_ok("Ses: Intel HDA, %s, %s (pin %d -> DAC %d), 48 kHz stereo", si.codec, si.pin_kind, si.out_nid, si.dac_nid);
+    } else {
+        klog_warn("Ses kartı (Intel HDA) bulunamadı");
+    }
 
     if (net_init()) {
         char ip[16], gw[16];

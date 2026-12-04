@@ -23,3 +23,4 @@ AnkaOS yol haritası
 [x] NVMe SSD desteği
 [x] Tam çok çekirdek: programlar tüm çekirdeklerde paralel
 [x] Uygulamalar: duzenle, dosyalar, hesap
+[x] Ses: Intel HDA, piyano, WAV çalar

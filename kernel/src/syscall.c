@@ -20,6 +20,7 @@
 #include "handle.h"
 #include "uwin.h"
 #include "net.h"
+#include "sound.h"
 
 #define EFAULT  -14   // geçersiz işaretçi
 #define EINVAL  -22
@@ -527,6 +528,22 @@ static uint64_t random64(bool *hw) {
     return mix_state;
 }
 
+// Ses: 0 ton (frekans, ms, ses | dalga<<8, gecikme ms)
+//      1 PCM (işaretçi, bayt, örnekleme hızı, bit | kanal<<8 | ses<<16)
+static int64_t sys_sound(uint64_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    switch (op) {
+    case 0: return sound_tone((uint32_t)a, (uint32_t)b, (uint32_t)(c & 0xFF), (int)((c >> 8) & 0xFF), (uint32_t)d) ? 0 : -1;
+    case 1:
+        if (b > 16u << 20 || !vmm_user_ok(a, b, false)) return EFAULT;
+        return sound_pcm((const void *)a, (uint32_t)b, (uint32_t)c, (int)(d & 0xFF), (int)((d >> 8) & 0xFF),
+                         (uint32_t)((d >> 16) & 0xFF)) ? 0 : -1;
+    case 2: sound_stop(); return 0;
+    case 3: return sound_pcm_pending_ms();
+    case 4: return sound_ready();
+    }
+    return -1;
+}
+
 static int64_t sys_random(uint64_t ubuf, uint64_t len) {
     if (len > 4096 || !vmm_user_ok(ubuf, len, true)) return EFAULT;
     bool hw = true;
@@ -615,6 +632,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_WIN_DRAW:   r = sys_win_draw(f->rdi, f->rsi, f->rdx, f->r10); break;
     case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
     case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
+    case SYS_SOUND:      r = sys_sound(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

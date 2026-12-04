@@ -48,6 +48,7 @@ static const struct launcher launchers[] = {
     { "Düzenle",  "/bin/duzenle",  NULL },
     { "Hesap",    "/bin/hesap",    NULL },
     { "Çizim",    "/bin/cizim",    NULL },
+    { "Piyano",   "/bin/piyano",   NULL },
     { "Uçuş",     "/bin/ucus",     NULL },
 };
 #define LAUNCH_COUNT (int)(sizeof launchers / sizeof launchers[0])

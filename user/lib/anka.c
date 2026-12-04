@@ -38,6 +38,13 @@ long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (lon
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
+bool ses_var(void) { return syscall1(SYS_SOUND, 4) == 1; }
+int ses_ton(int f, int ms, int v, int w, int d) { return (int)syscall5(SYS_SOUND, 0, f, ms, (v & 0xFF) | (w & 0xFF) << 8, d); }
+int ses_pcm(const void *p, size_t n, int hz, int bits, int ch, int v) {
+    return (int)syscall5(SYS_SOUND, 1, (long)p, (long)n, hz, (bits & 0xFF) | (ch & 0xFF) << 8 | (v & 0xFF) << 16);
+}
+int ses_kalan_ms(void) { return (int)syscall1(SYS_SOUND, 3); }
+void ses_sustur(void) { syscall1(SYS_SOUND, 2); }
 bool ctrl_c_pressed(void) { return syscall0(SYS_CTRL_C) != 0; }
 int get_random(void *b, size_t n) { return (int)syscall3(SYS_RANDOM, (long)b, (long)n, 0); }
 void *memmove(void *d, const void *s, size_t n) {
