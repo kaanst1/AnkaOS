@@ -654,6 +654,13 @@ def kur(t):
         expect_in("yilan kaldırıldı", vm.run("kur sil yilan"))
         expect_in("bilinmeyen komut", vm.run("yilan").lower())
         expect_in("yilan kurulu değil", vm.run("kur sil yilan"))
+        # Gerçek kaynak: GitHub'dan HTTPS (internet varsa)
+        if t.online:
+            vm.run("kur kaynak varsayilan")
+            out = vm.run("kur yilan", 90)
+            expect_in("SHA-256 doğrulandı", out, "GitHub'dan kurulum")
+        else:
+            t.note("internet yok: GitHub'dan kurulum atlandı")
     finally:
         srv.close()
 
