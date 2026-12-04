@@ -33,6 +33,7 @@ static struct idt_entry idt[256];
 extern const uint64_t isr_stub_table[IDT_STUBS];
 extern void isr255(void);
 extern void isr128(void);
+extern void isr240(void);
 
 void panic_screen(void); // main.c
 
@@ -79,6 +80,11 @@ void idt_init(void) {
     // Sistem çağrısı kapısı: DPL 3 (kullanıcı modundan 'int 0x80' çağrılabilsin)
     idt_set_attr(SYSCALL_VECTOR, (uint64_t)isr128, 0, 0xEE);
 
+    idt_set(IPI_VECTOR, (uint64_t)isr240, 0);     // SMP: işlemciler arası kesme
+    idt_load();
+}
+
+void idt_load(void) {
     struct idtr idtr = { .limit = sizeof(idt) - 1, .base = (uint64_t)idt };
     __asm__ volatile ("lidt %0" : : "m"(idtr) : "memory");
 }
@@ -101,6 +107,8 @@ static void user_fault(struct interrupt_frame *f) {
 }
 
 void isr_handler(struct interrupt_frame *f) {
+    // IPI: uyuyan bir yardımcı işlemciyi (AP) uyandırmak için; sadece EOI (AP'de zamanlayıcı yok)
+    if (f->vector == IPI_VECTOR) { lapic_eoi(); return; }
     bool from_user = (f->cs & 3) == 3;
 
     if (f->vector == SYSCALL_VECTOR) {

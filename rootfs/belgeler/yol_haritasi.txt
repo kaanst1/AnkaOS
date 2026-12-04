@@ -16,5 +16,5 @@ AnkaOS yol haritası
 [x] Programlara soketler, pipe ve yönlendirme
 [x] FAT32 ikinci disk
 [x] HTTPS (TLS 1.2, BearSSL)
-[ ] Çok çekirdek (SMP)
+[x] Çok çekirdek (ilk aşama: paralel hesaplama)
 [ ] USB'den gerçek bilgisayarda açılış

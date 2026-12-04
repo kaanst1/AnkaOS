@@ -24,6 +24,7 @@
 #include "process.h"
 #include "net.h"
 #include "fat.h"
+#include "smp.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -659,6 +660,65 @@ static void cmd_fat(int argc, char **argv) {
     kprintf("  yazma       bu oturumda %lu kez, durum: %s\n", fi.syncs, fi.dirty ? "yazılmamış değişiklik var" : "diskle aynı");
 }
 
+// ---- çok çekirdek: asal sayı sayma kıyaslaması ----------------------------------
+
+struct prime_job { uint32_t limit; uint32_t counts[SMP_MAX_CPUS]; uint64_t ticks[SMP_MAX_CPUS]; };
+
+static void count_primes(int cpu, int ncpu, void *arg) {
+    struct prime_job *j = arg;
+    uint64_t start = timer_ticks();
+    uint32_t c = 0;
+    // 1000'lik bloklar işlemcilere sırayla dağıtılır: blok k -> işlemci k % ncpu. (Tek tek sayı
+    // dağıtmak yanlış olur: ncpu çiftken bazı işlemcilere hep çift sayılar düşer, hiç iş yapmazlar.)
+    const uint32_t BLOCK = 1000;
+    for (uint32_t b = (uint32_t)cpu * BLOCK; b < j->limit; b += (uint32_t)ncpu * BLOCK) {
+        uint32_t end = b + BLOCK < j->limit ? b + BLOCK : j->limit;
+        for (uint32_t n = b < 2 ? 2 : b; n < end; n++) {
+            bool prime = true;
+            for (uint32_t d = 2; d * d <= n; d++) if (n % d == 0) { prime = false; break; }
+            if (prime) c++;
+        }
+    }
+    j->counts[cpu] = c;
+    j->ticks[cpu] = timer_ticks() - start;
+}
+
+static void cmd_cekirdek(int argc, char **argv) {
+    int n = smp_cpu_count();
+    kprintf("%d işlemci çalışıyor:", n);
+    for (int i = 0; i < n; i++) kprintf(" #%d(APIC %u)%s", i, smp_lapic_id(i), i == 0 ? "[BSP]" : "");
+    kprintf("\n");
+    if (argc < 2 || !streq(argv[1], "test")) {
+        console_set_color(COLOR_DIM);
+        kprintf("Kıyaslama: cekirdek test [sınır]  (asal sayıları önce 1, sonra %d işlemciyle sayar)\n", n);
+        console_set_color(COLOR_TEXT);
+        return;
+    }
+    uint32_t limit = 2000000;
+    if (argc >= 3) { limit = 0; for (const char *p = argv[2]; *p >= '0' && *p <= '9'; p++) limit = limit * 10 + (uint32_t)(*p - '0'); }
+    static struct prime_job j;
+    j.limit = limit;
+
+    uint64_t t0 = timer_ticks();
+    count_primes(0, 1, &j);
+    uint64_t one = timer_ticks() - t0;
+    uint32_t c1 = j.counts[0];
+    kprintf("  1 işlemci : %u asal (%u'e kadar), %lu ms\n", c1, limit, one * 1000 / TIMER_HZ);
+
+    if (n > 1) {
+        for (int i = 0; i < SMP_MAX_CPUS; i++) j.counts[i] = 0;
+        t0 = timer_ticks();
+        smp_run(count_primes, &j);
+        uint64_t all = timer_ticks() - t0;
+        uint32_t sum = 0;
+        for (int i = 0; i < n; i++) sum += j.counts[i];
+        kprintf("  %d işlemci : %u asal, %lu ms  ->  %lu.%lux hızlanma%s\n", n, sum, all * 1000 / TIMER_HZ,
+                all ? one / all : 0, all ? (one * 10 / all) % 10 : 0, sum == c1 ? "" : "  (SONUÇ FARKLI!)");
+        for (int i = 0; i < n; i++)
+            kprintf("    #%d: %u asal, %lu ms\n", i, j.counts[i], j.ticks[i] * 1000 / TIMER_HZ);
+    }
+}
+
 static void cmd_lspci(int argc, char **argv) {
     (void)argc; (void)argv;
     for (int i = 0; i < pci_count(); i++) {
@@ -893,6 +953,7 @@ static const struct command commands[] = {
     { "sync",    "dosyaları şimdi diske yaz",          cmd_sync },
     { "disk",    "disk bilgisi: disk [sifirla]",       cmd_disk },
     { "lspci",   "PCI cihazları",                      cmd_lspci },
+    { "cekirdek","işlemciler: cekirdek [test [sınır]]", cmd_cekirdek },
     { "fat",     "FAT32 disk (/fat): fat [yaz]",       cmd_fat },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },

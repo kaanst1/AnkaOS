@@ -25,6 +25,14 @@ struct irq_info {
 };
 void irq_info(struct irq_info *out);
 
+// SMP: Local APIC
+#define IPI_VECTOR 0xF0
+bool lapic_ready(void);
+void lapic_eoi(void);
+uint32_t lapic_id(void);
+void lapic_send_ipi(uint32_t apic_id, uint8_t vector);
+void lapic_init_ap(void);
+
 static inline void irq_enable(void)  { __asm__ volatile ("sti"); }
 static inline void irq_disable(void) { __asm__ volatile ("cli"); }
 

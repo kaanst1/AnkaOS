@@ -16,3 +16,4 @@ void gdt_init(void);
 
 #include <stdint.h>
 void gdt_set_kernel_stack(uint64_t top);
+void gdt_load(void);   // GDT'yi yükle + segmentleri yenile (TSS yüklemez; AP'ler için de)

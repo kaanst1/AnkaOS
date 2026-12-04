@@ -27,6 +27,27 @@ static uint64_t gdt[7]; // null, kcode, kdata, udata, ucode, tss(2 slot)
 static uint8_t double_fault_stack[16384] __attribute__((aligned(16)));
 static uint8_t kernel_interrupt_stack[16384] __attribute__((aligned(16)));
 
+// GDT'yi yükleyip segment register'larını yeniler (BSP ve AP'ler)
+void gdt_load(void) {
+    struct gdtr gdtr = { .limit = sizeof(gdt) - 1, .base = (uint64_t)gdt };
+    __asm__ volatile ("lgdt %0" : : "m"(gdtr) : "memory");
+    __asm__ volatile (
+        "pushq %[kcode]\n\t"
+        "leaq 1f(%%rip), %%rax\n\t"
+        "pushq %%rax\n\t"
+        "lretq\n\t"
+        "1:\n\t"
+        "movw %[kdata], %%ax\n\t"
+        "movw %%ax, %%ds\n\t"
+        "movw %%ax, %%es\n\t"
+        "movw %%ax, %%ss\n\t"
+        "movw %%ax, %%fs\n\t"
+        "movw %%ax, %%gs\n\t"
+        :
+        : [kcode] "i"(GDT_KERNEL_CODE), [kdata] "i"(GDT_KERNEL_DATA)
+        : "rax", "memory");
+}
+
 void gdt_init(void) {
     gdt[0] = 0;                     // zorunlu boş giriş
     gdt[1] = 0x00AF9A000000FFFFULL; // kernel code: present, ring 0, executable, long mode
@@ -47,8 +68,7 @@ void gdt_init(void) {
            | (((base >> 24) & 0xFF) << 56);
     gdt[6] = base >> 32;
 
-    struct gdtr gdtr = { .limit = sizeof(gdt) - 1, .base = (uint64_t)gdt };
-    __asm__ volatile ("lgdt %0" : : "m"(gdtr) : "memory");
+    gdt_load();
 
     // CS doğrudan "mov" ile değişmez: far return ile yeni kod segmentine atlıyoruz.
     __asm__ volatile (

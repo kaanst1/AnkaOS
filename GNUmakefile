@@ -20,7 +20,7 @@ FAT_DISK := anka-fat.img
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
 # Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
 # -cpu qemu64,+rdrand: TLS anahtarları için donanım rastgele sayı üreteci
-QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime -cpu qemu64,+rdrand \
+QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime -cpu qemu64,+rdrand -smp 4 -accel tcg,thread=multi \
               -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0 \
               -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1
 

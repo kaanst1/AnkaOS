@@ -11,3 +11,4 @@ struct interrupt_frame {
 };
 
 void idt_init(void);
+void idt_load(void);   // IDT'yi bu işlemciye yükle (AP'ler için de)

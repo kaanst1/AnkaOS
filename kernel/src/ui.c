@@ -13,6 +13,7 @@
 #include "mm.h"
 #include "sched.h"
 #include "irq.h"
+#include "smp.h"
 
 #define COLOR_SKY_TOP    0x1B1F3B
 #define COLOR_SKY_BOTTOM 0xE85D04
@@ -147,7 +148,7 @@ static void sysmon_paint(void) {
 
     struct irq_info ii;
     irq_info(&ii);
-    if (ii.apic) ksnprintf(buf, sizeof buf, "APIC (%d CPU)", ii.cpu_count);
+    if (ii.apic) ksnprintf(buf, sizeof buf, "APIC, %d çekirdek", smp_cpu_count());
     else ksnprintf(buf, sizeof buf, "PIC (eski)");
     sysmon_row(s, 172, "Kesmeler", buf, ii.apic ? COLOR_GREEN : COLOR_DIM);
 

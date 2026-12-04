@@ -58,6 +58,11 @@ değil sadece kendini çökertir; Ctrl+C ile durdurulabilir. Ağ programları (s
 `tahmin`, `not`, `hata oku|yaz|null|cli|syscall|sonsuz` (kasıtlı kural ihlalleri). Yeni program yazmak
 için `user/programs/` altına bir `.c` dosyası ekle (`#include "anka.h"`); `make` onu `/bin`'e koyar.
 
+**Çok çekirdek:** QEMU 4 sanal çekirdekle (her biri ayrı Mac thread'inde, MTTCG) çalışır. Yardımcı
+işlemciler (AP) Limine ile uyandırılır, boştayken uyur, IPI ile uyandırılıp hesaplama işlerini paralel
+çalıştırır: `cekirdek test` asal sayı saymada ~3.8x hızlanma gösterir. Bu ilk aşama: zamanlayıcı,
+programlar ve sürücüler şimdilik ilk işlemcide; kernel'in tamamı henüz SMP-güvenli değil.
+
 **Multitasking:** `demo` (sakin) ve `demo yogun` (hiç uyumayan) komutları kendi görevinde çalışan sayaç
 pencereleri açar; yoğun görevler CPU'yu sonuna kadar kullanırken bile terminal ve fare akıcı kalır.
 `ps` görevleri ve CPU kullanımını gösterir, `kill <id>` bir görevi durdurur.
@@ -107,6 +112,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
 | `kernel/src/acpi.c` | ACPI: RSDP -> XSDT -> MADT (Local APIC, I/O APIC, IRQ yönlendirme istisnaları) |
 | `kernel/src/irq.c` | Local APIC + I/O APIC (yoksa 8259 PIC), IRQ yönlendirme ve EOI |
+| `kernel/src/smp.c` | Çok çekirdek: AP'leri uyandırma, IPI, paralel iş dağıtma (`smp_run`) |
 | `kernel/src/sched.c`, `switch.S` | Kesintili round-robin zamanlayıcı, kernel görevleri, bağlam değiştirme, GUI kilidi |
 | `kernel/src/timer.c` | PIT timer, 1000 Hz, `timer_sleep_ms` |
 | `kernel/src/keyboard.c` | PS/2 klavye, Türkçe Q + US düzen, AltGr, Caps Lock, ok tuşları |
@@ -154,6 +160,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
+- [x] Çok çekirdek (ilk aşama): AP'ler, IPI, paralel hesaplama (`cekirdek test`)
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden

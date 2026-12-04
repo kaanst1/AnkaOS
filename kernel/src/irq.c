@@ -179,3 +179,28 @@ void irq_dispatch(struct interrupt_frame *frame) {
     }
     if (handlers[irq]) handlers[irq](frame);
 }
+
+// ---- SMP için Local APIC yardımcıları ----------------------------------------
+#define LAPIC_ICR_LOW  0x300
+#define LAPIC_ICR_HIGH 0x310
+
+bool lapic_ready(void) { return apic_mode && lapic; }
+void lapic_eoi(void) { if (lapic) lapic_write(LAPIC_EOI, 0); }
+uint32_t lapic_id(void) { return lapic ? lapic_read(LAPIC_ID) >> 24 : 0; }
+
+// Bir işlemciye IPI (işlemciler arası kesme) gönderir
+void lapic_send_ipi(uint32_t apic_id, uint8_t vector) {
+    if (!lapic) return;
+    uint64_t f = irq_save();
+    while (lapic_read(LAPIC_ICR_LOW) & (1u << 12)) { }      // önceki IPI teslim edilsin
+    lapic_write(LAPIC_ICR_HIGH, apic_id << 24);
+    lapic_write(LAPIC_ICR_LOW, vector);                      // sabit teslim, fiziksel hedef
+    irq_restore(f);
+}
+
+// AP'de: öncelik eşiği 0, APIC yazılımsal olarak açık
+void lapic_init_ap(void) {
+    if (!lapic) return;
+    lapic_write(LAPIC_TPR, 0);
+    lapic_write(LAPIC_SVR, 0x100 | IRQ_SPURIOUS_VECTOR);
+}

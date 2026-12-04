@@ -23,6 +23,7 @@
 #include "ahci.h"
 #include "store.h"
 #include "fat.h"
+#include "smp.h"
 #include "process.h"
 #include "net.h"
 
@@ -60,6 +61,13 @@ __attribute__((used, section(".limine_requests")))
 static volatile struct limine_module_request module_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
     .revision = 0,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_mp_request mp_request = {
+    .id = LIMINE_MP_REQUEST_ID,
+    .revision = 0,
+    .flags = 0,
 };
 
 __attribute__((used, section(".limine_requests_start")))
@@ -265,6 +273,9 @@ void kmain(void) {
     klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
     if (mouse) klog_ok("PS/2 fare hazır (pencereleri sürükle, üst çubuktan uygulama aç)");
     else klog_warn("PS/2 fare bulunamadı");
+
+    smp_init(mp_request.response);
+    if (smp_cpu_count() > 1) klog_ok("Çok çekirdek: %d işlemci çalışıyor (yardımcılar hesaplama işleri için)", smp_cpu_count());
 
     task_create("ui", ui_task, NULL, false);
     klog_ok("Zamanlayıcı: kesintili round-robin, %d ms dilim (görevler: ps)", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
