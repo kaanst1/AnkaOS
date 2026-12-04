@@ -30,6 +30,13 @@ imajı oluşturup QEMU'ya SATA disk olarak bağlar. Değişiklikler 2 saniye iç
 (`sync` ile hemen); `kapat` kaydedip kapatır. İlk açılışta disk boşsa `rootfs/` içeriği (initrd) ile
 biçimlendirilir. `disk` durum gösterir, `disk sifirla evet` diski sıfırlar, `make disk-reset` imajı siler.
 
+**FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
+`brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
+ve yazılır; Mac'ten `mdir -i anka-fat.img ::`, `mcopy -i anka-fat.img dosya ::/` ile erişilebilir. `fat`
+komutu durum gösterir. Yazma bilerek sade: `/fat` altında değişiklik olunca birim baştan, geçerli bir FAT32
+olarak yeniden yazılır (`fsck.fat` temiz); büyük birimlerde yavaştır ve yazma sırasında güç kesilirse birim
+bozulabilir.
+
 Disk biçimi bilerek basit: dosya sisteminin anlık görüntüsü bir **tar arşivi** olarak iki yuvadan birine
 yazılır, sektör 0'daki süper blok (CRC32'li) geçerli yuvayı gösterir. Yazma yarıda kesilirse ya da görüntü
 bozulursa önceki görüntüye dönülür. Görüntü Mac'te `tar -tvf` ile okunabilir.
@@ -111,7 +118,8 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 | `kernel/src/heap.c` | Kernel heap: `kmalloc`/`kfree`/`krealloc`, blok birleştirme, bozulma kontrolü |
 | `kernel/src/vfs.c` | RAM dosya sistemi (dizin ağacı, yol çözümleme) + initrd (ustar) yükleyici |
 | `kernel/src/pci.c` | PCI veri yolu taraması (`lspci`) |
-| `kernel/src/ahci.c` | AHCI/SATA disk sürücüsü (DMA, sektör okuma/yazma) |
+| `kernel/src/ahci.c` | AHCI/SATA disk sürücüsü (DMA, sektör okuma/yazma, birden fazla disk) |
+| `kernel/src/fat.c` | FAT32: okuma (LFN, UCS-2), birimi yeniden yazarak yazma, /fat bağlama |
 | `kernel/src/store.c` | Kalıcılık: iki yuvalı, CRC32'li anlık görüntü (süper blok + tar) |
 | `kernel/src/process.c` | ELF yükleyici, kullanıcı adres alanı, ring 3'e geçiş, program çıkışı |
 | `kernel/src/handle.c` | Programların handle tablosu: TCP bağlantıları ve pipe uçları |
@@ -142,6 +150,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
+- [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden
 
 ## Lisanslar
