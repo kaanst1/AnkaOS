@@ -98,6 +98,33 @@ make run-ai                                  # köprü + QEMU birlikte (Mark: ht
 make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 ```
 
+## Gerçek bir bilgisayarda (USB bellekten)
+
+`anka.iso` hem BIOS hem UEFI ile açılabilen "hibrit" bir imajdır; USB belleğe ham olarak yazılınca bilgisayar
+ondan açılır. QEMU'da önce dene: `make run-uefi` (UEFI) ve `make run-usb` (ISO, USB bellek olarak takılı, UEFI).
+
+**Gereken:** x86_64 (Intel/AMD) bir bilgisayar. Apple Silicon Mac'ler x86 işletim sistemi açamaz.
+
+**Veri güvenliği:** AnkaOS bilgisayardaki diske, sadece disk tamamen boşsa ya da zaten bir AnkaOS diskiyse
+yazar; bölüm tablosu ya da veri içeren disklere hiç dokunmaz (dosyalar o zaman kalıcı olmaz). FAT32 diskler
+gerçek donanımda salt okunur bağlanır. Yine de önemli verisi olan bir bilgisayarda denemeden önce yedek al.
+
+**USB'ye yazma (Mac):** Bu adım belleğin tamamını siler; disk numarasını iki kez kontrol et:
+```sh
+diskutil list                          # USB belleği bul, ör. /dev/disk4 (external, physical)
+diskutil unmountDisk /dev/diskN        # N: USB belleğin numarası
+sudo dd if=anka.iso of=/dev/rdiskN bs=4m status=progress
+diskutil eject /dev/diskN
+```
+Sonra bilgisayarda açılış menüsünden (genelde F12/F8/Esc) USB'yi seç. **Secure Boot kapalı olmalı**
+(Limine imzasız).
+
+**Beklentiler (dürüstçe):** Ekran (UEFI GOP/VBE), zamanlayıcı, çok çekirdek ve bellek büyük ihtimalle
+çalışır. AnkaOS'ta USB sürücüsü yok: klavye/fare sadece firmware PS/2 taklidi yaparsa çalışır (birçok
+dizüstünün dahili klavyesi yapar; UEFI modunda USB klavyeler genelde çalışmaz). Disk sadece SATA/AHCI
+(NVMe SSD'ler görünmez), ağ sadece Intel e1000/e1000e kartlarla çalışır. Sorun olursa `disk` komutu
+AHCI denetleyicisinin ham durumunu gösterir.
+
 ## Yapı
 
 | Yol | Ne |
@@ -160,6 +187,7 @@ make run-ai ANKA_URL=http://sunucu:8000      # farklı Mark adresi
 - [x] User space: ring 3, sistem çağrıları, ELF yükleyici, hata izolasyonu, `/bin` programları
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
+- [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek (ilk aşama): AP'ler, IPI, paralel hesaplama (`cekirdek test`)
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu

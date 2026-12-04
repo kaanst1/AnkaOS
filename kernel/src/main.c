@@ -137,6 +137,7 @@ static void storage_init(void) {
         }
     } else {
         if (r == STORE_CORRUPT) klog_warn("Diskteki görüntüler bozuk, initrd kullanılıyor");
+        if (r == STORE_FOREIGN) klog_warn("Disk başka veriler içeriyor (AnkaOS diski değil): korumak için hiç yazılmayacak, dosyalar kalıcı değil");
         load_initrd();
     }
     vfs_mkdir(vfs_root(), "/tmp", false, NULL);
@@ -151,11 +152,11 @@ static void storage_init(void) {
         int nf = fat_mount(1, "/fat");
         struct fat_info fi;
         fat_get_info(&fi);
-        if (nf >= 0) klog_ok("FAT32 disk /fat'e bağlandı: \"%s\", %d dosya, %lu MiB", fi.label, nf,
-                             (uint64_t)fi.clusters * fi.cluster_bytes >> 20);
+        if (nf >= 0) klog_ok("FAT32 disk /fat'e bağlandı: \"%s\", %d dosya, %lu MiB%s", fi.label, nf,
+                             (uint64_t)fi.clusters * fi.cluster_bytes >> 20, fi.read_only ? " (salt okunur: gerçek disk)" : "");
         else klog_warn("İkinci disk FAT32 değil, bağlanmadı");
     }
-    if (r != STORE_NO_DISK) {
+    if (r != STORE_NO_DISK && r != STORE_FOREIGN) {
         task_create("sync", store_task, NULL, false);
         klog_ok("Kalıcılık: değişiklikler 2 sn içinde diske yazılır (hemen: sync)");
     }

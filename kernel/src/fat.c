@@ -27,6 +27,7 @@ static struct {
     struct vnode *root;              // /fat
     uint32_t *fat;                   // FAT tablosu (bellekte)
     volatile bool dirty;
+    bool read_only;                  // gerçek disk: birimi yeniden yazmak veri kaybettirebilir
     uint64_t syncs, used_clusters;
 } fs;
 
@@ -186,6 +187,11 @@ int fat_mount(int disk, const char *path) {
     int files = load_dir(fs.root_cluster, fs.root, 0);
     fs.used_clusters = 0;
     for (uint32_t c = 2; c < fs.cluster_count + 2; c++) if (fs.fat[c] & 0x0FFFFFFF) fs.used_clusters++;
+    // GÜVENLİK: "yeniden yazarak yazma" sadece QEMU'nun sanal diskinde; gerçek bir FAT diskte salt okunur
+    const char *model = disk_get_n(disk)->model;
+    const char *q = "QEMU HARDDISK";
+    fs.read_only = false;
+    for (int i = 0; q[i]; i++) if (model[i] != q[i]) { fs.read_only = true; break; }
     fs.mounted = true;
     fs.dirty = false;
     vfs_set_change_hook(on_change);
@@ -355,6 +361,7 @@ static bool write_dir(struct vnode *d, uint32_t parent_cluster, bool is_root) {
 
 int fat_sync(void) {
     if (!fs.mounted) return -1;
+    if (fs.read_only) { fs.dirty = false; return -3; }
     rmutex_lock(&fat_mutex);
     fs.dirty = false;                       // yazarken gelen değişiklikler bir sonraki tura kalır
     nplans = 0;
@@ -394,12 +401,13 @@ out:
     return r;
 }
 
-bool fat_dirty(void) { return fs.mounted && fs.dirty; }
+bool fat_dirty(void) { return fs.mounted && fs.dirty && !fs.read_only; }
 
 void fat_get_info(struct fat_info *out) {
     *out = (struct fat_info){
         .mounted = fs.mounted, .disk = fs.disk, .cluster_bytes = fs.cluster_bytes,
         .clusters = fs.cluster_count, .used_clusters = fs.used_clusters, .syncs = fs.syncs, .dirty = fs.dirty,
+        .read_only = fs.read_only,
     };
     for (int i = 0; i < 12; i++) out->label[i] = fs.label[i];
 }

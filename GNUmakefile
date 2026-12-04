@@ -20,7 +20,7 @@ FAT_DISK := anka-fat.img
 # -rtc base=localtime: üst çubuktaki saat Mac'in yerel saatini göstersin
 # Disk, q35'in dahili AHCI denetleyicisinin ilk portuna (ide.0) bağlanır
 # -cpu qemu64,+rdrand: TLS anahtarları için donanım rastgele sayı üreteci
-QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -rtc base=localtime -cpu qemu64,+rdrand -smp 4 -accel tcg,thread=multi \
+QEMU_FLAGS := -M q35 -m 512M -cdrom $(ISO) -boot d -rtc base=localtime -cpu qemu64,+rdrand -smp 4 -accel tcg,thread=multi \
               -drive file=$(DISK),format=raw,if=none,id=disk0 -device ide-hd,drive=disk0,bus=ide.0 \
               -drive file=$(FAT_DISK),format=raw,if=none,id=disk1 -device ide-hd,drive=disk1,bus=ide.1
 
@@ -43,7 +43,7 @@ OBJS := $(patsubst kernel/src/%,build/%.o,$(SRCS))
 -include $(OBJS:.o=.d)
 .DEFAULT_GOAL := all   # .d dosyalarındaki hedefler varsayılanı ezmesin
 
-.PHONY: all run run-ai run-headless clean distclean disk-reset
+.PHONY: all run run-ai run-uefi run-usb run-headless clean distclean disk-reset
 
 all: $(ISO)
 
@@ -184,6 +184,22 @@ run-ai: $(ISO) $(DISK) $(FAT_DISK)
 # Pencere açmadan çalıştırır; ekran görüntüsü için QEMU monitor kullanılabilir.
 run-headless: $(ISO) $(DISK) $(FAT_DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial stdio -display none
+
+# UEFI firmware (OVMF, Homebrew QEMU ile gelir). run-usb: ISO'yu USB bellek olarak takıp UEFI ile açar
+# (gerçek bir bilgisayarda USB'den açılışa en yakın test).
+OVMF_CODE := $(shell brew --prefix qemu 2>/dev/null)/share/qemu/edk2-x86_64-code.fd
+OVMF_VARS_SRC := $(shell brew --prefix qemu 2>/dev/null)/share/qemu/edk2-i386-vars.fd
+build/ovmf-vars.fd:
+	@mkdir -p build
+	cp $(OVMF_VARS_SRC) $@
+UEFI_FLAGS = -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) -drive if=pflash,format=raw,file=build/ovmf-vars.fd
+
+run-uefi: $(ISO) $(DISK) $(FAT_DISK) build/ovmf-vars.fd
+	$(QEMU) $(QEMU_FLAGS) $(UEFI_FLAGS) -serial stdio
+
+run-usb: $(ISO) $(DISK) $(FAT_DISK) build/ovmf-vars.fd
+	$(QEMU) $(subst -cdrom $(ISO) -boot d,,$(QEMU_FLAGS)) $(UEFI_FLAGS) -serial stdio \
+		-drive if=none,id=stick,format=raw,file=$(ISO) -device qemu-xhci -device usb-storage,drive=stick,bootindex=0
 
 $(DISK):
 	dd if=/dev/zero of=$@ bs=1m count=$(DISK_MB) 2>/dev/null

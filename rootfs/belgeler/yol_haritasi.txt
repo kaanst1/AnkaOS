@@ -17,4 +17,4 @@ AnkaOS yol haritası
 [x] FAT32 ikinci disk
 [x] HTTPS (TLS 1.2, BearSSL)
 [x] Çok çekirdek (ilk aşama: paralel hesaplama)
-[ ] USB'den gerçek bilgisayarda açılış
+[x] USB'den gerçek bilgisayarda açılışa hazırlık (UEFI, disk koruması)

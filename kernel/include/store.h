@@ -10,7 +10,8 @@
 // Yeni görüntü her zaman aktif OLMAYAN yuvaya yazılır, sonra süper blok tek sektörlük bir
 // yazmayla güncellenir: yazma yarıda kesilse bile önceki sağlam görüntü kalır.
 
-enum store_load_result { STORE_LOADED, STORE_EMPTY, STORE_CORRUPT, STORE_NO_DISK };
+// STORE_FOREIGN: disk ne AnkaOS diski ne de boş (gerçek bilgisayarın diski olabilir) -> dokunulmaz
+enum store_load_result { STORE_LOADED, STORE_EMPTY, STORE_CORRUPT, STORE_NO_DISK, STORE_FOREIGN };
 
 enum store_load_result store_load(int *files_out);   // diskten yükle (başarılıysa dosya sistemi değişir)
 bool store_sync(void);                               // şimdi yaz (değişiklik yoksa da)

@@ -615,9 +615,15 @@ static void cmd_sync(int argc, char **argv) {
     }
 }
 
+static void print_line(const char *line) { kprintf("  %s\n", line); }
+
 static void cmd_disk(int argc, char **argv) {
     const struct disk_info *d = disk_get();
-    if (!d->present) { kprintf("SATA disk yok (QEMU'yu 'make run' ile başlat)\n"); return; }
+    if (!d->present) {
+        kprintf("SATA disk yok. Denetleyici durumu:\n");
+        ahci_debug(print_line);
+        return;
+    }
     if (argc >= 2 && streq(argv[1], "sifirla")) {
         if (argc < 3 || !streq(argv[2], "evet")) {
             kprintf("Diskteki tüm dosyalar silinir, sonraki açılış initrd'den başlar.\n");
@@ -625,7 +631,7 @@ static void cmd_disk(int argc, char **argv) {
             return;
         }
         kprintf(store_wipe() ? "Disk sıfırlandı. Bu oturumdaki değişiklikler artık kaydedilmeyecek.\n"
-                             : "Disk sıfırlanamadı\n");
+                             : "Disk sıfırlanamadı (AnkaOS diski değil; başka disklere dokunulmaz)\n");
         return;
     }
     struct store_info si;
@@ -647,12 +653,12 @@ static void cmd_fat(int argc, char **argv) {
     if (!fi.mounted) { kprintf("FAT32 disk bağlı değil (make run ikinci diski anka-fat.img olarak bağlar)\n"); return; }
     if (argc >= 2 && streq(argv[1], "yaz")) {
         int r = fat_sync();
-        kprintf(r == 0 ? "Yazıldı\n" : r == -2 ? "Sığmıyor: birim dolu\n" : "Disk hatası\n");
+        kprintf(r == 0 ? "Yazıldı\n" : r == -2 ? "Sığmıyor: birim dolu\n" : r == -3 ? "Salt okunur (gerçek disk): yazılmadı\n" : "Disk hatası\n");
         fat_get_info(&fi);
     }
     const struct disk_info *d = disk_get_n(fi.disk);
     console_set_color(COLOR_PROMPT); kprintf("FAT32 birimi (/fat)\n"); console_set_color(COLOR_TEXT);
-    kprintf("  etiket      %s\n", fi.label[0] ? fi.label : "(yok)");
+    kprintf("  etiket      %s%s\n", fi.label[0] ? fi.label : "(yok)", fi.read_only ? "  [salt okunur: gerçek disk]" : "");
     kprintf("  disk        %s (AHCI port %d)\n", d->model, d->port);
     kprintf("  boyut       "); print_size((uint64_t)fi.clusters * fi.cluster_bytes);
     kprintf("  (%u bayt küme)\n", fi.cluster_bytes);

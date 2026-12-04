@@ -25,3 +25,4 @@ int disk_total(void);
 const struct disk_info *disk_get_n(int n);
 bool disk_read_n(int n, uint64_t lba, uint32_t count, void *buf);
 bool disk_write_n(int n, uint64_t lba, uint32_t count, const void *buf);
+void ahci_debug(void (*out)(const char *line));   // ham denetleyici/port durumu

@@ -31,10 +31,13 @@
 #define PX_TFD   0x20
 #define PX_SIG   0x24
 #define PX_SSTS  0x28
+#define PX_SCTL  0x2C
 #define PX_SERR  0x30
 #define PX_CI    0x38
 
 #define CMD_ST   (1u << 0)
+#define CMD_SUD  (1u << 1)        // diski döndür (staggered spin-up)
+#define CMD_POD  (1u << 2)        // cihaza güç ver
 #define CMD_FRE  (1u << 4)
 #define CMD_FR   (1u << 14)
 #define CMD_CR   (1u << 15)
@@ -189,6 +192,19 @@ static bool setup_port(int p) {
     port_write(PX_SERR, 0xFFFFFFFF);
     port_write(PX_IS, 0xFFFFFFFF);
     port_write(PX_IE, 0);                // kesme yok, sorgulama ile çalışıyoruz
+
+    // İmza, diskin ilk durum bildirimi (D2H FIS) ile gelir ve sadece FIS alımı açıkken kaydedilir.
+    // Firmware portu hiç kullanmadıysa (ör. UEFI USB'den açılış) FRE'yi açıp COMRESET ile yeniden iste.
+    port_write(PX_CMD, port_read(PX_CMD) | CMD_FRE);
+    if (port_read(PX_SIG) == 0xFFFFFFFF) {
+        port_write(PX_SCTL, (port_read(PX_SCTL) & ~0xFu) | 1);
+        for (uint64_t end = timer_ticks() + 2; timer_ticks() < end; ) task_yield();
+        port_write(PX_SCTL, port_read(PX_SCTL) & ~0xFu);
+        for (uint64_t end = timer_ticks() + 500 * TIMER_HZ / 1000;
+             timer_ticks() < end && port_read(PX_SIG) == 0xFFFFFFFF; ) task_yield();
+        port_write(PX_SERR, 0xFFFFFFFF);
+    }
+    if (port_read(PX_SIG) != SIG_SATA) { port_stop(); return false; }   // CD-ROM vb.: disk değil
     port_start();
 
     // IDENTIFY: boyut ve model
@@ -224,10 +240,28 @@ bool ahci_init(void) {
     for (int p = 0; p < 32; p++) {
         if (!(pi & (1u << p))) continue;
         volatile uint8_t *pr = abar + 0x100 + p * 0x80;
-        uint32_t ssts = *(volatile uint32_t *)(pr + PX_SSTS);
+        volatile uint32_t *cmd = (volatile uint32_t *)(pr + PX_CMD);
+        volatile uint32_t *sctl = (volatile uint32_t *)(pr + PX_SCTL);
+        volatile uint32_t *ssts_r = (volatile uint32_t *)(pr + PX_SSTS);
+        // Firmware portu hiç başlatmamış olabilir (ör. UEFI USB'den açılınca): döndür, güç ver ve
+        // bağlantı kurulmamışsa COMRESET ile yeniden kur
+        *cmd |= CMD_SUD | CMD_POD;
+        if ((*ssts_r & 0xF) != 3) {
+            *sctl = (*sctl & ~0xFu) | 1;                         // COMRESET başlat
+            for (uint64_t end = timer_ticks() + 2; timer_ticks() < end; ) task_yield();
+            *sctl &= ~0xFu;                                       // bırak
+            for (uint64_t end = timer_ticks() + 300 * TIMER_HZ / 1000; timer_ticks() < end && (*ssts_r & 0xF) != 3; )
+                task_yield();
+        }
+        uint32_t ssts = *ssts_r;
         uint32_t sig = *(volatile uint32_t *)(pr + PX_SIG);
-        // DET=3: cihaz bağlı ve iletişim kurulmuş; imza SATA disk (CD-ROM'u atla)
-        if ((ssts & 0xF) == 3 && sig == SIG_SATA && disk_count < MAX_DISKS) setup_port(p);
+        // İmza, cihazın ilk durum bildiriminden sonra gelir: kısa süre bekle
+        for (uint64_t end = timer_ticks() + 300 * TIMER_HZ / 1000;
+             (ssts & 0xF) == 3 && sig == 0xFFFFFFFF && timer_ticks() < end; sig = *(volatile uint32_t *)(pr + PX_SIG))
+            task_yield();
+        // DET=3: cihaz bağlı ve iletişim kurulmuş. İmza henüz yoksa (FIS alımı kapalıydı) setup_port
+        // FRE'yi açıp yeniden ister; CD-ROM gibi SATA disk olmayanları orada atlar.
+        if ((ssts & 0xF) == 3 && (sig == SIG_SATA || sig == 0xFFFFFFFF) && disk_count < MAX_DISKS) setup_port(p);
     }
     return disk_count > 0;
 }
@@ -266,3 +300,25 @@ bool disk_read(uint64_t lba, uint32_t count, void *buf) { return transfer(0, lba
 bool disk_write(uint64_t lba, uint32_t count, const void *buf) { return transfer(0, lba, count, (void *)buf, true); }
 bool disk_read_n(int n, uint64_t lba, uint32_t count, void *buf) { return transfer(n, lba, count, buf, false); }
 bool disk_write_n(int n, uint64_t lba, uint32_t count, const void *buf) { return transfer(n, lba, count, (void *)buf, true); }
+
+// Tanı: disk bulunamazsa denetleyicinin ham durumu (gerçek donanımda sorun gidermek için)
+void ahci_debug(void (*out)(const char *line)) {
+    char buf[160];
+    const struct pci_device *d = pci_find_class(0x01, 0x06, 0x01);
+    if (!d) { out("AHCI denetleyici (PCI 01:06:01) yok"); return; }
+    ksnprintf(buf, sizeof buf, "AHCI %02x:%02x.%u  BAR5=%x  komut=%x", d->bus, d->dev, d->func,
+              pci_read32(d, 0x24), pci_read32(d, 0x04) & 0xFFFF);
+    out(buf);
+    if (!abar) { out("ABAR eşlenmemiş"); return; }
+    ksnprintf(buf, sizeof buf, "CAP=%x GHC=%x PI=%x", hba_read(HBA_CAP), hba_read(HBA_GHC), hba_read(HBA_PI));
+    out(buf);
+    uint32_t pi = hba_read(HBA_PI);
+    for (int p = 0; p < 32; p++) {
+        if (!(pi & (1u << p))) continue;
+        volatile uint8_t *pr = abar + 0x100 + p * 0x80;
+        ksnprintf(buf, sizeof buf, "  port %d: SSTS=%x SIG=%x CMD=%x TFD=%x", p,
+                  *(volatile uint32_t *)(pr + PX_SSTS), *(volatile uint32_t *)(pr + PX_SIG),
+                  *(volatile uint32_t *)(pr + PX_CMD), *(volatile uint32_t *)(pr + PX_TFD));
+        out(buf);
+    }
+}

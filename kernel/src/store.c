@@ -89,6 +89,16 @@ static uint8_t *read_slot(int slot) {
 
 // ---- genel API -----------------------------------------------------------------
 
+// İlk 64 sektör (süper blok + yuva başlangıcı öncesi; MBR/GPT de burada) tamamen sıfır mı?
+static bool disk_is_blank(void) {
+    uint8_t *buf = kmalloc(64 * SECTOR_SIZE);
+    if (!buf) return false;
+    bool blank = disk_read(0, 64, buf);
+    for (int i = 0; blank && i < 64 * SECTOR_SIZE; i++) if (buf[i]) blank = false;
+    kfree(buf);
+    return blank;
+}
+
 enum store_load_result store_load(int *files_out) {
     if (!disk_get()->present) return STORE_NO_DISK;
     rmutex_lock(&store_mutex);
@@ -112,8 +122,13 @@ enum store_load_result store_load(int *files_out) {
             r = STORE_LOADED;
             break;
         }
+    } else if (!disk_is_blank()) {
+        // GÜVENLİK: AnkaOS diski değil ve boş da değil (bölüm tablosu, başka bir işletim sistemi,
+        // kullanıcı verisi olabilir). Gerçek bir bilgisayarda o diski asla biçimlendirme.
+        sb_valid = false;
+        r = STORE_FOREIGN;
     } else {
-        // Biçimlenmemiş disk: boş süper blok hazırla
+        // Tamamen boş disk: boş süper blok hazırla (ilk sync biçimlendirir)
         for (size_t i = 0; i < sizeof sb; i++) ((uint8_t *)&sb)[i] = 0;
         for (int i = 0; i < 8; i++) sb.magic[i] = SB_MAGIC[i];
         sb.version = 1;
@@ -163,6 +178,9 @@ bool store_sync(void) {
 bool store_wipe(void) {
     if (!disk_get()->present) return false;
     rmutex_lock(&store_mutex);
+    // GÜVENLİK: sadece gerçekten AnkaOS diskiyse sil (gerçek bir diskte sektör 0 bölüm tablosudur)
+    struct superblock cur;
+    if (!disk_read(0, 1, &cur) || !sb_ok(&cur)) { rmutex_unlock(&store_mutex); return false; }
     uint8_t zero[SECTOR_SIZE] = { 0 };
     bool ok = disk_write(0, 1, zero);
     sb_valid = false;                 // bu açılışta artık otomatik yazma yok
