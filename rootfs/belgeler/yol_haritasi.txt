@@ -28,4 +28,5 @@ AnkaOS yol haritası
 [x] stderr, kilitsiz hızlı sistem çağrıları
 [x] Otomatik test paketi (make test), seri konsoldan klavye girişi
 [x] Kalıcı ayarlar (ayar, Ayarlar uygulaması) ve ağdan program kurma (kur)
+[x] Düzenle: geri al, seçim, pano; Dosyalar: kopyala/taşı; Resim görüntüleyici
 [ ] TLS 1.3 (BearSSL desteklemiyor; kütüphane değişimi gerekir)

@@ -1,10 +1,11 @@
 // Dosyalar: pencereli dosya yöneticisi.
 //   dosyalar [klasör]
-// Oklar seç, Enter / çift tık aç (klasöre gir, /bin'deki programı çalıştır, dosyayı düzenleyicide aç),
-// Backspace üst klasör, Ctrl+N yeni klasör, Delete sil (onay ister), Esc çık.
+// Oklar seç, Enter / çift tık aç (klasöre gir, programı çalıştır, resmi Resim'de, metni Düzenle'de aç),
+// Backspace üst klasör, Ctrl+N yeni klasör, Ctrl+E yeniden adlandır, Delete sil (onay ister), Esc çık.
+// Ctrl+C kopyala, Ctrl+X kes, Ctrl+V buraya yapıştır (klasörler içleriyle birlikte; ad çakışırsa "ad (2)").
 #include "anka.h"
 
-#define W 560
+#define W 640
 #define H 420
 #define BAR 30
 #define STATUS_H 20
@@ -30,7 +31,11 @@ static char msg[128];
 static struct canvas cv;
 static int win;
 static bool confirm_delete;
-static bool naming;                 // yeni klasör adı giriliyor
+static bool naming;                 // ad giriliyor (yeni klasör ya da yeniden adlandırma)
+static bool renaming;
+static char rename_from[64];
+static char clip_path[192];         // kopyala/kes panosu
+static bool clip_cut;
 static char input[64];
 static int input_len;
 static long children[MAX_CHILD];    // başlattığımız programlar (bitince kayıtlarını topla)
@@ -95,6 +100,12 @@ static bool ends_with(const char *s, const char *suf) {
     return a >= b && !strcmp(s + a - b, suf);
 }
 
+static bool is_image(const char *n) {
+    static const char *ext[] = { ".bmp", ".BMP", ".png", ".PNG", ".ppm", ".PPM" };
+    for (int i = 0; i < 6; i++) if (ends_with(n, ext[i])) return true;
+    return false;
+}
+
 static void open_selected(void) {
     if (!n_ent) return;
     struct anka_dirent *e = &ent[sel];
@@ -102,19 +113,123 @@ static void open_selected(void) {
     join(p, sizeof p, cwd, e->name);
     if (e->type == 1) { go(p); return; }
     long pid;
-    if (!strcmp(cwd, "/bin")) {                                  // program: çalıştır
+    if (!strcmp(cwd, "/bin") || !strcmp(cwd, "/programlar")) {  // program: çalıştır
         char *argv[] = { e->name };
         pid = spawn(p, argv, 1);
         snprintf(msg, sizeof msg, pid < 0 ? "Başlatılamadı: %s" : "Başlatıldı: %s (çıktısı terminalde)", e->name);
-    } else if (ends_with(e->name, ".ppm")) {
-        snprintf(msg, sizeof msg, "Resim dosyası: %s (%lu bayt)", e->name, (unsigned long)e->size);
-        return;
+    } else if (is_image(e->name)) {                              // resim: görüntüleyicide aç
+        char *argv[] = { "resim", p };
+        pid = spawn("/bin/resim", argv, 2);
+        snprintf(msg, sizeof msg, pid < 0 ? "Resim açılamadı" : "Resim'de açıldı: %s", e->name);
     } else {                                                      // metin: düzenleyicide aç
         char *argv[] = { "duzenle", p };
         pid = spawn("/bin/duzenle", argv, 2);
         snprintf(msg, sizeof msg, pid < 0 ? "Düzenleyici açılamadı" : "Düzenleyicide açıldı: %s", e->name);
     }
     if (pid > 0) remember_child(pid);
+}
+
+// ---- kopyala / taşı --------------------------------------------------------------
+
+static bool exists(const char *p) { struct anka_stat st; return stat(p, &st) == 0; }
+
+static const char *base_name(const char *p) {
+    const char *b = strrchr(p, '/');
+    return b ? b + 1 : p;
+}
+
+// Kopyalanan dosya/klasör sayısı; < 0 hata
+static long copy_tree(const char *src, const char *dst, int depth) {
+    struct anka_stat st;
+    if (depth > 16 || stat(src, &st) < 0) return -1;
+    if (st.type == 1) {
+        if (mkdir(dst, false) < 0) return -1;
+        struct anka_dirent *list = malloc(MAX_ENT * sizeof *list);
+        if (!list) return -1;
+        long n = readdir(src, list, MAX_ENT), total = 1;
+        for (long i = 0; i < n && total >= 0; i++) {
+            char a[192], b[192];
+            join(a, sizeof a, src, list[i].name);
+            join(b, sizeof b, dst, list[i].name);
+            long r = copy_tree(a, b, depth + 1);
+            total = r < 0 ? -1 : total + r;
+        }
+        free(list);
+        return total;
+    }
+    char *buf = malloc(st.size + 1);
+    if (!buf) return -1;
+    long n = file_read(src, buf, st.size);
+    long r = n < 0 ? -1 : file_write(dst, buf, (size_t)n, false);
+    free(buf);
+    return r < 0 ? -1 : 1;
+}
+
+// dir içinde çakışmayan ad: "ad", "ad (2)", "ad (3).txt"...
+static void unique_target(char *out, size_t n, const char *dir, const char *name) {
+    join(out, n, dir, name);
+    if (!exists(out)) return;
+    const char *dot = strrchr(name, '.');
+    if (!dot || dot == name) dot = name + strlen(name);
+    for (int k = 2; k < 1000; k++) {
+        char stem[96], nm[96];
+        size_t sl = (size_t)(dot - name) < sizeof stem - 1 ? (size_t)(dot - name) : sizeof stem - 1;
+        memcpy(stem, name, sl);
+        stem[sl] = 0;
+        snprintf(nm, sizeof nm, "%s (%d)%s", stem, k, dot);
+        join(out, n, dir, nm);
+        if (!exists(out)) return;
+    }
+}
+
+static void select_name(const char *name) {
+    for (int k = 0; k < n_ent; k++) if (!strcmp(ent[k].name, name)) sel = k;
+}
+
+static void clip_selected(bool cut) {
+    if (!n_ent) return;
+    join(clip_path, sizeof clip_path, cwd, ent[sel].name);
+    clip_cut = cut;
+    snprintf(msg, sizeof msg, "%s: %s (Ctrl+V ile hedef klasöre yapıştır)", cut ? "Kesildi" : "Kopyalandı", ent[sel].name);
+}
+
+static void paste_here(void) {
+    if (!clip_path[0]) { set_msg("Pano boş (önce Ctrl+C ya da Ctrl+X)"); return; }
+    if (!exists(clip_path)) { set_msg("Panodaki öğe artık yok"); clip_path[0] = 0; return; }
+    size_t sl = strlen(clip_path);
+    // Klasör kendi içine (ya da alt klasörüne) kopyalanamaz/taşınamaz
+    if (!strncmp(cwd, clip_path, sl) && (cwd[sl] == '/' || cwd[sl] == 0)) { set_msg("Klasör kendi içine yapıştırılamaz"); return; }
+    const char *name = base_name(clip_path);
+    char dst[192];
+    char here[192];
+    join(here, sizeof here, cwd, name);
+    if (clip_cut && !strcmp(here, clip_path)) { set_msg("Zaten bu klasörde"); clip_path[0] = 0; return; }
+    unique_target(dst, sizeof dst, cwd, name);
+    long n = copy_tree(clip_path, dst, 0);
+    if (n < 0) { snprintf(msg, sizeof msg, "Yapıştırılamadı: %s", name); unlink(dst, true); load(); return; }
+    if (clip_cut) {
+        if (unlink(clip_path, true) < 0) snprintf(msg, sizeof msg, "Kopyalandı ama kaynak silinemedi: %s", clip_path);
+        else snprintf(msg, sizeof msg, "Taşındı: %s (%ld öğe)", base_name(dst), n);
+        clip_path[0] = 0;
+    } else {
+        snprintf(msg, sizeof msg, "Yapıştırıldı: %s (%ld öğe)", base_name(dst), n);
+    }
+    load();
+    select_name(base_name(dst));
+}
+
+static void rename_done(void) {
+    char from[192], to[192];
+    join(from, sizeof from, cwd, rename_from);
+    join(to, sizeof to, cwd, input);
+    if (!strcmp(rename_from, input)) return;
+    if (exists(to)) { snprintf(msg, sizeof msg, "Bu adda bir öğe zaten var: %s", input); return; }
+    long n = copy_tree(from, to, 0);           // dosya sistemi "yeniden adlandır" sunmuyor: kopyala + sil
+    if (n < 0 || unlink(from, true) < 0) { unlink(to, true); snprintf(msg, sizeof msg, "Yeniden adlandırılamadı: %s", rename_from); load(); return; }
+    if (!strcmp(clip_path, from)) clip_path[0] = 0;
+    load();
+    select_name(input);
+    snprintf(msg, sizeof msg, "Yeni ad: %s", input);
 }
 
 static void delete_selected(void) {
@@ -138,6 +253,7 @@ static void delete_selected(void) {
 static void make_dir(void) {
     naming = false;
     if (!input_len) return;
+    if (renaming) { renaming = false; rename_done(); return; }
     char p[192];
     join(p, sizeof p, cwd, input);
     int r = mkdir(p, false);
@@ -160,7 +276,20 @@ static void draw(void) {
     cv_text(&cv, 14, 7, "Yukarı", C_TEXT, 1);
     cv_fill(&cv, 72, 5, 92, 20, C_BG);
     cv_text(&cv, 78, 7, "Yeni klasör", C_TEXT, 1);
-    cv_text(&cv, 176, 7, cwd, C_DIR, 1);
+    for (int b = 0; b < 3; b++) {
+        static const char *lbl[3] = { "Kopyala", "Kes", "Yapıştır" };
+        cv_fill(&cv, 170 + b * 74, 5, 70, 20, C_BG);
+        bool dim = b == 2 && !clip_path[0];
+        cv_text(&cv, 170 + b * 74 + (70 - cv_text_width(lbl[b], 1)) / 2, 7, lbl[b], dim ? C_DIM : C_TEXT, 1);
+    }
+    // Yol: sığmazsa baştan kısalt (".../alt/klasör")
+    const char *shown = cwd;
+    char tmp[140];
+    for (const char *c = cwd; cv_text_width(shown, 1) > W - 404 && (c = strchr(c + 1, '/')); ) {
+        snprintf(tmp, sizeof tmp, "...%s", c);
+        shown = tmp;
+    }
+    cv_text(&cv, 400, 7, shown, C_DIR, 1);
 
     if (sel < top) top = sel;
     if (sel >= top + ROWS) top = sel - ROWS + 1;
@@ -168,7 +297,7 @@ static void draw(void) {
         int i = top + r, y = BAR + 2 + r * ROW;
         struct anka_dirent *e = &ent[i];
         if (i == sel) cv_fill(&cv, 0, y, W, ROW, C_SEL);
-        bool prog = !strcmp(cwd, "/bin") && e->type == 0;
+        bool prog = (!strcmp(cwd, "/bin") || !strcmp(cwd, "/programlar")) && e->type == 0;
         uint32_t col = e->type == 1 ? C_DIR : prog ? C_PROG : C_FILE;
         // Simge: klasör sekmeli dikdörtgen, dosya köşeli kâğıt
         if (e->type == 1) { cv_fill(&cv, 10, y + 5, 7, 3, col); cv_fill(&cv, 10, y + 7, 16, 10, col); }
@@ -191,7 +320,7 @@ static void draw(void) {
     cv_fill(&cv, 0, H - STATUS_H, W, STATUS_H, C_BAR);
     if (naming) {
         char st[96];
-        snprintf(st, sizeof st, "Yeni klasör adı: %s_", input);
+        snprintf(st, sizeof st, "%s: %s_", renaming ? "Yeni ad" : "Yeni klasör adı", input);
         cv_text(&cv, 6, H - STATUS_H + 2, st, C_DIR, 1);
     } else {
         cv_text(&cv, 6, H - STATUS_H + 2, msg, confirm_delete ? C_WARN : C_DIM, 1);
@@ -200,7 +329,7 @@ static void draw(void) {
 }
 
 static void name_key(uint32_t k) {
-    if (k == 27) { naming = false; set_msg("Vazgeçildi"); return; }
+    if (k == 27) { naming = renaming = false; set_msg("Vazgeçildi"); return; }
     if (k == '\n') { make_dir(); return; }
     if (k == '\b') {
         while (input_len > 0 && (input[input_len - 1] & 0xC0) == 0x80) input_len--;
@@ -213,7 +342,16 @@ static void name_key(uint32_t k) {
     input[input_len] = 0;
 }
 
-static void start_naming(void) { naming = true; input_len = 0; input[0] = 0; confirm_delete = false; }
+static void start_naming(void) { naming = true; renaming = false; input_len = 0; input[0] = 0; confirm_delete = false; }
+
+static void start_rename(void) {
+    if (!n_ent) return;
+    start_naming();
+    renaming = true;
+    snprintf(rename_from, sizeof rename_from, "%s", ent[sel].name);
+    snprintf(input, sizeof input, "%s", ent[sel].name);
+    input_len = (int)strlen(input);
+}
 
 int main(int argc, char **argv) {
     char start[128];
@@ -248,6 +386,10 @@ int main(int argc, char **argv) {
             case TUS_SIL: delete_selected(); break;
             case 14: start_naming(); break;                       // Ctrl+N
             case 18: load(); set_msg("Yenilendi"); break;         // Ctrl+R
+            case 5: start_rename(); break;                        // Ctrl+E
+            case 3: clip_selected(false); break;                  // Ctrl+C
+            case 24: clip_selected(true); break;                  // Ctrl+X
+            case 22: paste_here(); break;                         // Ctrl+V
             }
             if (sel < 0) sel = 0;
         } else if (ev.type == EV_DOWN) {
@@ -255,6 +397,9 @@ int main(int argc, char **argv) {
             if (ev.b < BAR) {
                 if (ev.a >= 6 && ev.a < 66) go_up();
                 else if (ev.a >= 72 && ev.a < 164) start_naming();
+                else if (ev.a >= 170 && ev.a < 240) clip_selected(false);
+                else if (ev.a >= 244 && ev.a < 314) clip_selected(true);
+                else if (ev.a >= 318 && ev.a < 388) paste_here();
                 continue;
             }
             int row = (ev.b - BAR - 2) / ROW;

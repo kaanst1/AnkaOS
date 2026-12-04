@@ -2,8 +2,14 @@
 //   duzenle [dosya]
 // Tuşlar: oklar, Home/End, PgUp/PgDn, Delete, Tab (4 boşluk)
 //   Ctrl+S kaydet   Ctrl+F ara (Enter: sonraki)   Ctrl+G satıra git
-//   Ctrl+K satırı kes   Ctrl+U yapıştır   Ctrl+Q / Esc çık (kaydedilmemişse iki kez)
-// Fareyle tıklayınca imleç oraya gider. Metin UTF-8 olarak okunur/yazılır (Türkçe karakterler dahil).
+//   Ctrl+Z geri al  Ctrl+Y yinele
+//   Ctrl+A tümünü seç   Ctrl+B seçimi başlat (sonra oklarla genişlet)   fareyle sürükleyerek seç
+//   Ctrl+C kopyala  Ctrl+X kes (seçim yoksa satırı)  Ctrl+V yapıştır  (Ctrl+K / Ctrl+U: satır kes / yapıştır)
+//   Ctrl+Q / Esc çık (kaydedilmemişse iki kez; seçim varsa Esc önce seçimi kaldırır)
+// Metin UTF-8 olarak okunur/yazılır (Türkçe karakterler dahil).
+//
+// Tüm değişiklikler iki temel işlemden geçer: metin ekle / aralık sil. Her biri geri alma
+// kaydına yazılır; bir kullanıcı eylemi (ör. seçimin üzerine yapıştırma) bir grup olarak geri alınır.
 #include "anka.h"
 
 #define W 720
@@ -25,6 +31,7 @@
 #define C_STATUS  0x2B2D42
 #define C_DIM     0x8D8B85
 #define C_FOUND   0x4B3B10
+#define C_SEL     0x2F4A7A
 
 struct line { uint32_t *c; int len, cap; };
 
@@ -38,10 +45,28 @@ static char msg[128];
 static struct canvas cv;
 static int win;
 
-// Kes/yapıştır tamponu (tek satır)
+// Pano: kod noktaları, satır sonları '\n'
 static uint32_t *clip;
 static int clip_len;
 static bool clip_set;
+
+// Seçim: çapa (ay, ax) ile imleç arası
+static bool sel_on, marking, mouse_drag;
+static int ay, ax;
+
+// Geri alma
+struct op {
+    bool ins;               // true: (y,x)'e t eklendi; false: (y,x)'ten t silindi
+    int y, x, n;
+    uint32_t *t;
+    int group;
+    int cy0, cx0;           // eylemden önceki imleç
+};
+#define MAX_UNDO 2000
+static struct op undo_st[MAX_UNDO], redo_st[MAX_UNDO];
+static int nundo, nredo, group_id;
+static bool typing;         // art arda yazılan harfler tek grup
+static bool line_paste_pending;   // pano tam bir satır (Ctrl+X/K seçimsiz): satır başına yapıştır
 
 // Durum çubuğundaki giriş (kaydetme adı, arama, satıra git)
 enum mode { M_EDIT, M_SAVE_AS, M_FIND, M_GOTO };
@@ -142,81 +167,292 @@ static void clamp_cursor(void) {
     if (cx < 0) cx = 0;
 }
 
-static void insert_char(uint32_t cp) {
-    struct line *l = &L[cy];
-    if (!line_reserve(l, l->len + 1)) return;
-    memmove(&l->c[cx + 1], &l->c[cx], (size_t)(l->len - cx) * 4);
-    l->c[cx++] = cp;
-    l->len++;
+static int poscmp(int y1, int x1, int y2, int x2) { return y1 != y2 ? (y1 < y2 ? -1 : 1) : (x1 < x2 ? -1 : x1 > x2); }
+
+// Seçimin baş/son konumu (sıralı); seçim yoksa false
+static bool sel_range(int *y1, int *x1, int *y2, int *x2) {
+    if (!sel_on || !poscmp(ay, ax, cy, cx)) return false;
+    if (poscmp(ay, ax, cy, cx) < 0) { *y1 = ay; *x1 = ax; *y2 = cy; *x2 = cx; }
+    else { *y1 = cy; *x1 = cx; *y2 = ay; *x2 = ax; }
+    return true;
+}
+
+static void sel_clear(void) { sel_on = marking = false; }
+
+// ---- iki temel işlem (geri alma kaydı tutmaz) -------------------------------------
+
+// (y,x)'e n kod noktası ekler ('\n' yeni satır); bitiş konumunu döner
+static bool raw_insert(int y, int x, const uint32_t *t, int n, int *ey, int *ex) {
+    struct line *l = &L[y];
+    int tail_n = l->len - x;
+    uint32_t *tail = malloc((size_t)(tail_n + 1) * 4);
+    if (!tail) return false;
+    memcpy(tail, l->c + x, (size_t)tail_n * 4);
+    l->len = x;
+    int cur = y;
+    for (int i = 0; i < n; i++) {
+        if (t[i] == '\n') {
+            if (!lines_insert(cur + 1)) break;
+            cur++;
+            continue;
+        }
+        struct line *c = &L[cur];
+        if (!line_reserve(c, c->len + 1)) break;
+        c->c[c->len++] = t[i];
+    }
+    *ey = cur;
+    *ex = L[cur].len;
+    struct line *c = &L[cur];
+    if (line_reserve(c, c->len + tail_n + 1)) {
+        memcpy(c->c + c->len, tail, (size_t)tail_n * 4);
+        c->len += tail_n;
+    }
+    free(tail);
     dirty = true;
+    return true;
+}
+
+// (y1,x1)-(y2,x2) aralığını siler, silinen metni (malloc) döner
+static uint32_t *raw_delete(int y1, int x1, int y2, int x2, int *n) {
+    int total = 0;
+    for (int y = y1; y <= y2; y++) total += (y == y2 ? x2 : L[y].len) - (y == y1 ? x1 : 0) + (y < y2);
+    uint32_t *t = malloc((size_t)(total + 1) * 4);
+    if (!t) { *n = 0; return NULL; }
+    int k = 0;
+    for (int y = y1; y <= y2; y++) {
+        int from = y == y1 ? x1 : 0, to = y == y2 ? x2 : L[y].len;
+        for (int x = from; x < to; x++) t[k++] = L[y].c[x];
+        if (y < y2) t[k++] = '\n';
+    }
+    *n = k;
+    struct line *a = &L[y1], *b = &L[y2];
+    int rest = b->len - x2;
+    if (y1 == y2) {
+        memmove(a->c + x1, a->c + x2, (size_t)rest * 4);
+        a->len = x1 + rest;
+    } else {
+        if (line_reserve(a, x1 + rest + 1)) {
+            memcpy(a->c + x1, b->c + x2, (size_t)rest * 4);
+            a->len = x1 + rest;
+        }
+        for (int y = y2; y > y1; y--) lines_remove(y);
+    }
+    dirty = true;
+    return t;
+}
+
+// ---- geri alma kayıtlı işlemler ----------------------------------------------------
+
+static void push_op(struct op *st, int *n, struct op o) {
+    if (*n == MAX_UNDO) {                       // en eskiyi at
+        free(st[0].t);
+        memmove(st, st + 1, (MAX_UNDO - 1) * sizeof *st);
+        (*n)--;
+    }
+    st[(*n)++] = o;
+}
+
+static void clear_redo(void) {
+    for (int i = 0; i < nredo; i++) free(redo_st[i].t);
+    nredo = 0;
+}
+
+static void new_group(void) { group_id++; typing = false; }
+
+static void do_insert(const uint32_t *t, int n) {
+    if (!n) return;
+    int ey, ex, y = cy, x = cx;
+    uint32_t *copy = malloc((size_t)n * 4);
+    if (!copy || !raw_insert(y, x, t, n, &ey, &ex)) { free(copy); return; }
+    memcpy(copy, t, (size_t)n * 4);
+    struct op *last = nundo ? &undo_st[nundo - 1] : NULL;
+    // Yazma birleştirme: aynı gruptaki bir önceki eklemenin hemen sonuna eklenen tek satırlık metin
+    if (typing && last && last->ins && last->group == group_id && last->y == y && last->x + last->n == x &&
+        n == 1 && t[0] != '\n') {
+        uint32_t *grown = realloc(last->t, (size_t)(last->n + 1) * 4);
+        if (grown) { grown[last->n++] = t[0]; last->t = grown; free(copy); cy = ey; cx = ex; clear_redo(); return; }
+    }
+    push_op(undo_st, &nundo, (struct op){ true, y, x, n, copy, group_id, cy, cx });
+    clear_redo();
+    cy = ey;
+    cx = ex;
+}
+
+static void do_delete(int y1, int x1, int y2, int x2) {
+    if (!poscmp(y1, x1, y2, x2)) return;
+    int n;
+    int cy0 = cy, cx0 = cx;
+    uint32_t *t = raw_delete(y1, x1, y2, x2, &n);
+    if (!t) return;
+    push_op(undo_st, &nundo, (struct op){ false, y1, x1, n, t, group_id, cy0, cx0 });
+    clear_redo();
+    cy = y1;
+    cx = x1;
+}
+
+// Seçim varsa siler (aynı grupta); true: silindi
+static bool delete_selection(void) {
+    int y1, x1, y2, x2;
+    if (!sel_range(&y1, &x1, &y2, &x2)) { sel_clear(); return false; }
+    do_delete(y1, x1, y2, x2);
+    sel_clear();
+    return true;
+}
+
+// Eklenen metnin bitiş konumu
+static void ins_end(const struct op *o, int *ey, int *ex) {
+    int y = o->y, x = o->x;
+    for (int i = 0; i < o->n; i++) {
+        if (o->t[i] == '\n') { y++; x = 0; } else x++;
+    }
+    *ey = y;
+    *ex = x;
+}
+
+// Bir işlemi tersine uygular; ters işlemi döner (yinele/geri al yığınına)
+static struct op apply_inverse(struct op o) {
+    int ey, ex;
+    if (o.ins) {
+        ins_end(&o, &ey, &ex);
+        int n;
+        uint32_t *t = raw_delete(o.y, o.x, ey, ex, &n);
+        free(t);
+        cy = o.y; cx = o.x;
+        o.ins = false;
+    } else {
+        raw_insert(o.y, o.x, o.t, o.n, &ey, &ex);
+        cy = ey; cx = ex;
+        o.ins = true;
+    }
+    return o;
+}
+
+static void undo(void) {
+    if (!nundo) { set_msg("Geri alınacak bir şey yok"); return; }
+    int g = undo_st[nundo - 1].group, cy0 = undo_st[nundo - 1].cy0, cx0 = undo_st[nundo - 1].cx0;
+    while (nundo && undo_st[nundo - 1].group == g) {
+        struct op o = undo_st[--nundo];
+        cy0 = o.cy0; cx0 = o.cx0;
+        push_op(redo_st, &nredo, apply_inverse(o));
+    }
+    cy = cy0; cx = cx0;
+    clamp_cursor();
+    sel_clear();
+    new_group();
+    snprintf(msg, sizeof msg, "Geri alındı (%d kaldı)", nundo);
+}
+
+static void redo(void) {
+    if (!nredo) { set_msg("Yinelenecek bir şey yok"); return; }
+    int g = redo_st[nredo - 1].group;
+    while (nredo && redo_st[nredo - 1].group == g) {
+        struct op o = redo_st[--nredo];
+        struct op inv = apply_inverse(o);
+        inv.cy0 = o.cy0; inv.cx0 = o.cx0;
+        // apply_inverse yığına koymaz; geri al yığınına doğrudan ekle (redo'yu temizlemeden)
+        if (nundo == MAX_UNDO) { free(undo_st[0].t); memmove(undo_st, undo_st + 1, (MAX_UNDO - 1) * sizeof *undo_st); nundo--; }
+        undo_st[nundo++] = inv;
+    }
+    clamp_cursor();
+    sel_clear();
+    new_group();
+    set_msg("Yinelendi");
+}
+
+// ---- kullanıcı eylemleri --------------------------------------------------------------
+
+static void insert_char(uint32_t cp) {
+    if (sel_on) { new_group(); delete_selection(); typing = true; }   // silme + yazılanlar tek adımda geri alınır
+    if (!typing) { new_group(); typing = true; }
+    do_insert(&cp, 1);
 }
 
 static void newline(void) {
-    if (!lines_insert(cy + 1)) return;
-    struct line *cur = &L[cy], *nx = &L[cy + 1];
-    // Girinti korunur
-    int indent = 0;
-    while (indent < cur->len && cur->c[indent] == ' ' && indent < cx) indent++;
-    int rest = cur->len - cx;
-    if (!line_reserve(nx, rest + indent + 1)) return;
-    for (int i = 0; i < indent; i++) nx->c[i] = ' ';
-    memcpy(nx->c + indent, cur->c + cx, (size_t)rest * 4);
-    nx->len = indent + rest;
-    cur->len = cx;
-    cy++;
-    cx = indent;
-    dirty = true;
+    new_group();
+    delete_selection();
+    struct line *cur = &L[cy];
+    uint32_t t[1 + 64];
+    int n = 0;
+    t[n++] = '\n';
+    while (n - 1 < cur->len && n - 1 < 64 && cur->c[n - 1] == ' ' && n - 1 < cx) { t[n] = ' '; n++; }   // girinti korunur
+    do_insert(t, n);
 }
 
 static void backspace(void) {
-    if (cx > 0) {
-        struct line *l = &L[cy];
-        memmove(&l->c[cx - 1], &l->c[cx], (size_t)(l->len - cx) * 4);
-        l->len--;
-        cx--;
-    } else if (cy > 0) {
-        struct line *prev = &L[cy - 1], *cur = &L[cy];
-        if (!line_reserve(prev, prev->len + cur->len + 1)) return;
-        cx = prev->len;
-        memcpy(prev->c + prev->len, cur->c, (size_t)cur->len * 4);
-        prev->len += cur->len;
-        lines_remove(cy);
-        cy--;
-    } else {
-        return;
-    }
-    dirty = true;
+    new_group();
+    if (delete_selection()) return;
+    if (cx > 0) do_delete(cy, cx - 1, cy, cx);
+    else if (cy > 0) do_delete(cy - 1, L[cy - 1].len, cy, 0);
 }
 
 static void delete_char(void) {
-    if (cx < L[cy].len) { cx++; backspace(); }
-    else if (cy + 1 < nlines) { cy++; cx = 0; backspace(); }
+    new_group();
+    if (delete_selection()) return;
+    if (cx < L[cy].len) do_delete(cy, cx, cy, cx + 1);
+    else if (cy + 1 < nlines) do_delete(cy, cx, cy + 1, 0);
 }
 
-static void cut_line(void) {
-    struct line *l = &L[cy];
+static void set_clip(const uint32_t *t, int n) {
     free(clip);
-    clip = malloc((size_t)(l->len + 1) * 4);
-    clip_len = l->len;
-    if (clip) memcpy(clip, l->c, (size_t)l->len * 4);
+    clip = malloc((size_t)(n + 1) * 4);
+    clip_len = clip ? n : 0;
+    if (clip) memcpy(clip, t, (size_t)n * 4);
     clip_set = clip != NULL;
-    if (nlines > 1 && cy < nlines - 1) lines_remove(cy);
-    else l->len = 0;                                     // son satır: boşalt (imleç yerinde kalsın)
-    cx = 0;
-    clamp_cursor();
-    dirty = true;
-    set_msg("Satır kesildi (Ctrl+U yapıştırır)");
 }
 
-static void paste_line(void) {
-    if (!clip_set || !lines_insert(cy)) return;
-    struct line *l = &L[cy];
-    if (!line_reserve(l, clip_len + 1)) return;
-    memcpy(l->c, clip, (size_t)clip_len * 4);
-    l->len = clip_len;
-    cy++;
-    cx = 0;
-    dirty = true;
+static void copy_selection(bool cut) {
+    int y1, x1, y2, x2;
+    if (!sel_range(&y1, &x1, &y2, &x2)) {
+        if (!cut) { set_msg("Seçim yok (Ctrl+A tümü, Ctrl+B ya da fareyle seç)"); return; }
+        // Seçim yok: tüm satırı kes. Panoya "satır\n" girer; yapıştırınca imlecin satırının önüne.
+        // Son satır silinmez, boşaltılır (imleç yerinde kalsın).
+        new_group();
+        int y = cy;
+        bool last_line = y + 1 >= nlines;
+        int ln = L[y].len;
+        uint32_t *c = malloc((size_t)(ln + 2) * 4);
+        if (!c) return;
+        memcpy(c, L[y].c, (size_t)ln * 4);
+        c[ln] = '\n';
+        set_clip(c, ln + 1);
+        free(c);
+        if (last_line) do_delete(y, 0, y, ln);
+        else do_delete(y, 0, y + 1, 0);
+        cx = 0;
+        line_paste_pending = true;
+        set_msg("Satır kesildi (Ctrl+V yapıştırır)");
+        return;
+    }
+    int n = 0;
+    for (int y = y1; y <= y2; y++) n += (y == y2 ? x2 : L[y].len) - (y == y1 ? x1 : 0) + (y < y2);
+    uint32_t *t = malloc((size_t)(n + 1) * 4);
+    if (!t) return;
+    int k = 0;
+    for (int y = y1; y <= y2; y++) {
+        for (int x = y == y1 ? x1 : 0; x < (y == y2 ? x2 : L[y].len); x++) t[k++] = L[y].c[x];
+        if (y < y2) t[k++] = '\n';
+    }
+    set_clip(t, k);
+    free(t);
+    line_paste_pending = false;
+    if (cut) { new_group(); delete_selection(); snprintf(msg, sizeof msg, "Kesildi (%d karakter)", k); }
+    else snprintf(msg, sizeof msg, "Kopyalandı (%d karakter)", k);
+}
+
+static void paste(void) {
+    if (!clip_set) { set_msg("Pano boş"); return; }
+    new_group();
+    delete_selection();
+    if (line_paste_pending) cx = 0;      // kesilen tam satır: imlecin satırının önüne
+    do_insert(clip, clip_len);
+}
+
+static void select_all(void) {
+    ay = 0; ax = 0;
+    cy = nlines - 1; cx = L[cy].len;
+    sel_on = true;
+    marking = false;
+    set_msg("Tümü seçildi");
 }
 
 // Bir UTF-8 metnini kod noktalarına çevirir
@@ -258,6 +494,8 @@ static void draw(void) {
     cv_fill(&cv, 0, 0, GUTTER - 4, H - STATUS_H, C_GUTTER);
     uint32_t needle[96];
     int nl = searching ? decode(last_find, needle, 96) : 0;
+    int sy1, sx1, sy2, sx2;
+    bool sel = sel_range(&sy1, &sx1, &sy2, &sx2);
     for (int r = 0; r < ROWS; r++) {
         int y = top + r;
         if (y >= nlines) break;
@@ -267,6 +505,12 @@ static void draw(void) {
         snprintf(num, sizeof num, "%5d", y + 1);
         cv_text(&cv, 0, py, num, y == cy ? C_TEXT : C_LINENO, 1);
         struct line *l = &L[y];
+        if (sel && y >= sy1 && y <= sy2) {                  // seçim vurgusu (satır sonu da seçiliyse bir hücre fazla)
+            int from = y == sy1 ? sx1 : 0, to = y == sy2 ? sx2 : l->len + 1;
+            if (from < left) from = left;
+            if (to > left + COLS) to = left + COLS;
+            if (to > from) cv_fill(&cv, GUTTER + (from - left) * CW, py, (to - from) * CW, CH, C_SEL);
+        }
         for (int c = 0; c < COLS; c++) {
             int x = left + c;
             if (x >= l->len) break;
@@ -297,7 +541,8 @@ static void draw(void) {
     } else {
         snprintf(st, sizeof st, "%s%s", path[0] ? path : "(adsız)", dirty ? " *" : "");
         cv_text(&cv, 6, H - STATUS_H + 2, st, C_TEXT, 1);
-        snprintf(st, sizeof st, "%d:%d", cy + 1, cx + 1);
+        if (sel) snprintf(st, sizeof st, "seçim %d satır  %d:%d", sy2 - sy1 + 1, cy + 1, cx + 1);
+        else snprintf(st, sizeof st, "%d:%d", cy + 1, cx + 1);
         cv_text(&cv, W - 6 - cv_text_width(st, 1), H - STATUS_H + 2, st, C_DIM, 1);
         int x = 6 + cv_text_width(path[0] ? path : "(adsız)", 1) + 40;
         cv_text(&cv, x, H - STATUS_H + 2, msg, C_DIM, 1);
@@ -354,12 +599,24 @@ static void start_input(enum mode m, const char *initial) {
 }
 
 // false: çık
+static bool is_move(uint32_t k) {
+    return k == TUS_SOL || k == TUS_SAG || k == TUS_YUKARI || k == TUS_ASAGI || k == TUS_BAS || k == TUS_SON ||
+           k == TUS_SAYFA_YUKARI || k == TUS_SAYFA_ASAGI;
+}
+
 static bool key(uint32_t k) {
     if (mode != M_EDIT) { input_key(k); return true; }
     bool was_quit = quit_armed;
     quit_armed = false;
+    if (is_move(k)) {
+        typing = false;
+        if (!marking) sel_clear();
+    }
     switch (k) {
-    case 17: case 27:                                    // Ctrl+Q, Esc
+    case 27:                                             // Esc: önce seçimi/işareti kaldır
+        if (sel_on || marking) { sel_clear(); set_msg("Seçim kaldırıldı"); return true; }
+        /* fallthrough */
+    case 17:                                             // Ctrl+Q
         if (dirty && !was_quit) {
             quit_armed = true;
             set_msg("Kaydedilmemiş değişiklik var! Çıkmak için tekrar bas, kaydetmek için Ctrl+S");
@@ -378,8 +635,16 @@ static bool key(uint32_t k) {
         }
         return true;
     case 7: start_input(M_GOTO, NULL); return true;      // Ctrl+G
-    case 11: cut_line(); return true;                    // Ctrl+K
-    case 21: paste_line(); return true;                  // Ctrl+U
+    case 26: undo(); return true;                        // Ctrl+Z
+    case 25: redo(); return true;                        // Ctrl+Y
+    case 1: select_all(); return true;                   // Ctrl+A
+    case 2:                                              // Ctrl+B: seçimi başlat
+        ay = cy; ax = cx; sel_on = true; marking = true;
+        set_msg("Seçim başladı: oklarla genişlet, Ctrl+C/X ile al, Esc bırak");
+        return true;
+    case 3: copy_selection(false); marking = false; return true;          // Ctrl+C
+    case 24: case 11: copy_selection(true); clamp_cursor(); return true;  // Ctrl+X, Ctrl+K
+    case 22: case 21: paste(); clamp_cursor(); return true;               // Ctrl+V, Ctrl+U
     case '\n':
         if (searching) {                                 // arama sonrası Enter: sonraki
             if (!find_next(last_find, true)) set_msg("Başka yok");
@@ -388,7 +653,13 @@ static bool key(uint32_t k) {
         newline();
         break;
     case '\b': backspace(); break;
-    case '\t': for (int i = 0; i < 4; i++) insert_char(' '); break;
+    case '\t': {
+        static const uint32_t sp[4] = { ' ', ' ', ' ', ' ' };
+        new_group();
+        delete_selection();
+        do_insert(sp, 4);
+        break;
+    }
     case TUS_SIL: delete_char(); break;
     case TUS_SOL:
         if (cx > 0) cx--;
@@ -427,7 +698,7 @@ int main(int argc, char **argv) {
     win = win_create(W, H, title);
     if (win < 0 || !cv_init(&cv, W, H)) { printf("Pencere açılamadı\n"); return 1; }
     load();
-    if (!msg[0]) set_msg("Ctrl+S kaydet, Ctrl+F ara, Ctrl+Q çık");
+    if (!msg[0]) set_msg("Ctrl+S kaydet, Ctrl+Z geri al, Ctrl+F ara, Ctrl+Q çık");
     bool redraw = true;
     for (;;) {
         if (redraw) { scroll(); draw(); redraw = false; }
@@ -445,12 +716,22 @@ int main(int argc, char **argv) {
             if (!key((uint32_t)ev.a)) return 0;
             break;
         case EV_DOWN:
-            if (ev.b < H - STATUS_H && mode == M_EDIT) {
-                cy = top + (ev.b - 2) / CH;
+        case EV_MOVE:
+            if (mode != M_EDIT || (ev.type == EV_MOVE && !mouse_drag)) continue;
+            if (ev.type == EV_DOWN && ev.b >= H - STATUS_H) continue;
+            {
+                int y = ev.b < 2 ? -1 : (ev.b - 2) / CH;    // sürüklerken pencere dışına: kaydır
+                cy = top + y;
                 cx = left + (ev.a - GUTTER + CW / 2) / CW;
                 clamp_cursor();
             }
+            typing = false;
+            if (ev.type == EV_DOWN) { mouse_drag = true; marking = false; ay = cy; ax = cx; sel_on = false; }
+            else sel_on = poscmp(ay, ax, cy, cx) != 0;
             break;
+        case EV_UP:
+            mouse_drag = false;
+            continue;
         default:
             continue;
         }

@@ -666,6 +666,137 @@ def kur(t):
 
 
 @test
+def duzenle(t):
+    """Düzenle: seç/kopyala/yapıştır, geri al/yinele, satır kes, Ctrl+B seçimi; Ctrl+C programı kapatmaz."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    PGDN, PGUP, END, HOME, RIGHT = "\x1b[6~", "\x1b[5~", "\x1b[F", "\x1b[H", "\x1b[C"
+    SEL_ALL, COPY, CUT, PASTE, UNDO, REDO, SAVE, QUIT, MARK = "\x01", "\x03", "\x18", "\x16", "\x1a", "\x19", "\x13", "\x11", "\x02"
+
+    def edit(*seq):
+        """Düzenle'yi önde (kabuk bekliyor) açar, tuşları yollar, kaydedip çıkar, dosyanın satırlarını döner."""
+        start = len(vm.text())
+        vm.send("duzenle /tmp/d.txt\r")
+        time.sleep(1.5)
+        for k in seq + (SAVE, QUIT):
+            vm.send(k)
+            time.sleep(0.2)
+        vm.wait_for(PROMPT_RE, 20, start)
+        return vm.run("cat /tmp/d.txt").strip("\n").split("\n")
+
+    for w in ["bir", "iki", "üç"]:
+        vm.run(f"echo {w} >> /tmp/d.txt")
+    # Tümünü kopyala, sona yapıştır (seçimsiz Ctrl+C programı kapatmamalı: kabuk önde bekliyor)
+    got = edit(SEL_ALL, COPY, PGDN, END, "\r", PASTE, COPY)
+    expect(got == ["bir", "iki", "üç", "bir", "iki", "üç"], f"kopyala/yapıştır: {got}")
+    # Yaz, iki kez geri al, iki kez yinele: yazılan kelime tek adımda geri alınır
+    got = edit(PGDN, END, "\r", "dünya", UNDO, UNDO, REDO, REDO)
+    expect(got[-1] == "dünya" and len(got) == 7, f"geri al/yinele: {got}")
+    got = edit(PGDN, END, "\r", "silinecek", UNDO, UNDO)
+    expect(got[-1] == "dünya" and len(got) == 7, f"geri al: {got}")
+    # Seçimsiz Ctrl+X ilk satırı keser, son satırın önüne yapıştırılır
+    got = edit(PGUP, HOME, CUT, PGDN, PASTE)
+    expect(got == ["iki", "üç", "bir", "iki", "üç", "bir", "dünya"], f"satır kes/yapıştır: {got}")
+    # Ctrl+B ile oklarla seçim
+    got = edit(PGUP, HOME, MARK, RIGHT, RIGHT, RIGHT, COPY, END, PASTE)
+    expect(got[0] == "ikiiki", f"Ctrl+B seçimi: {got}")
+    # Seçimin üzerine yazmak seçimi değiştirir; tek geri alma ikisini de geri alır
+    got = edit(PGUP, HOME, MARK, END, "X", UNDO)
+    expect(got[0] == "ikiiki", f"seçim üzerine yazma + geri al: {got}")
+    got = edit(PGUP, HOME, MARK, END, "X")
+    expect(got[0] == "X", f"seçim üzerine yazma: {got}")
+
+
+@test
+def dosyalar(t):
+    """Dosyalar: klasörü içiyle kopyala, ad çakışması, taşı (kes/yapıştır), yeniden adlandır, kendi içine taşıma reddi."""
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    for c in ["mkdir -p /ev/a/alt", "mkdir /ev/b", "echo x > /ev/a/f.txt", "echo y > /ev/a/alt/g.txt"]:
+        vm.run(c)
+    DOWN, HOME, END = "\x1b[B", "\x1b[H", "\x1b[F"
+    COPY, CUT, PASTE, RENAME = "\x03", "\x18", "\x16", "\x05"
+    start = len(vm.text())
+    vm.send("dosyalar /ev\r")
+    time.sleep(1.5)
+    seq = [COPY, DOWN, "\r", PASTE,            # a -> /ev/b/a (içiyle)
+           "\b", PASTE,                        # /ev'e tekrar: "a (2)"
+           HOME, "\r", DOWN, CUT, "\b",        # /ev/a/f.txt kes
+           DOWN, "\r", PASTE,                  # "a (2)" içine: f.txt zaten var -> "f (2).txt"
+           END, RENAME] + ["\b"] * 5 + ["yeni.txt", "\r",   # f.txt -> yeni.txt
+           HOME, CUT, "\r", PASTE,             # alt klasörünü kendi içine: reddedilmeli
+           "\x11"]
+    for k in seq:
+        vm.send(k)
+        time.sleep(0.3)
+    vm.wait_for(PROMPT_RE, 20, start)
+    out = vm.run("tree /ev")
+    for need in ["b", "g.txt", "a (2)", "f (2).txt", "yeni.txt"]:
+        expect_in(need, out, "tree /ev")
+    expect_in("y", vm.run("cat /ev/b/a/alt/g.txt"))
+    expect("f.txt" not in vm.run("ls /ev/a"), "kesilen f.txt kaynakta kalmış")
+    expect(out.count("alt") == 3, f"alt klasörü 3 yerde olmalı (a, a (2), b/a):\n{out}")
+
+
+def _fnv_rgb(img):
+    h = 2166136261
+    for v in img.convert("RGB").tobytes():
+        h = ((h ^ v) * 16777619) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+@test
+def resim(t):
+    """Resim: PNG (RGB/RGBA/gri/paletli/1 bit/sıkıştırmasız, Apple kodlayıcısı), BMP, PPM; pikseller Python ile aynı."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        raise Skip("Pillow yok (pip install pillow)")
+    img = fat_disk(t.path("fat.img"))
+    src = t.path("resimler")
+    os.makedirs(src, exist_ok=True)
+    base = Image.new("RGB", (173, 97))
+    d = ImageDraw.Draw(base)
+    for y in range(97):
+        d.line([(0, y), (172, y)], fill=(y * 2, 255 - y * 2, (y * 7) % 256))
+    d.ellipse([40, 20, 120, 80], fill=(250, 200, 30))
+    d.text((5, 5), "AnkaOS", fill=(255, 255, 255))
+    cases = {
+        "rgb.png": base, "gri.png": base.convert("L"), "palet.png": base.convert("P", palette=Image.ADAPTIVE, colors=37),
+        "bir.png": base.convert("1"), "rgba.png": base.convert("RGBA"), "duz.png": base, "resim.bmp": base, "resim.ppm": base,
+    }
+    expected = {}
+    for name, im in cases.items():
+        kw = {"compress_level": 0} if name == "duz.png" else {}
+        im.save(os.path.join(src, name), **kw)
+        expected[name] = _fnv_rgb(im)
+    # Apple'ın kodlayıcısı (farklı filtre/sıkıştırma seçimleri)
+    subprocess.run(["sips", "-s", "format", "png", os.path.join(src, "resim.bmp"), "--out", os.path.join(src, "apple.png")],
+                   capture_output=True, check=True)
+    expected["apple.png"] = _fnv_rgb(Image.open(os.path.join(src, "apple.png")))
+    for name in expected:
+        subprocess.run(["mcopy", "-i", img, os.path.join(src, name), "::/" + name], check=True)
+    with open(os.path.join(src, "bozuk.png"), "wb") as f:
+        f.write(open(os.path.join(src, "rgb.png"), "rb").read()[:400])
+    subprocess.run(["mcopy", "-i", img, os.path.join(src, "bozuk.png"), "::/bozuk.png"], check=True)
+
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), ahci2=img)
+    vm.boot()
+    for name, h in expected.items():
+        out = vm.run(f"resim -b /fat/{name}", 30)
+        expect_in(f"173x97 özet {h}", out, f"resim -b {name}")
+    expect_in("bozuk", vm.run("resim -b /fat/bozuk.png", 30))
+    # Örnek resim (rootfs) pencerede açılır
+    out = vm.run("resim -b /belgeler/resimler/gun_batimi.png", 30)
+    expect_in("PNG 480x300", out)
+    start = len(vm.text())
+    vm.send("resim /belgeler/resimler/gun_batimi.png\r")
+    time.sleep(1.5)
+    vm.send("\x1b")
+    vm.wait_for(PROMPT_RE, 20, start)
+
+
+@test
 def koruma(t):
     """Bellek koruması: kural çiğneyen programlar sonlandırılır, kernel ayakta kalır."""
     vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))

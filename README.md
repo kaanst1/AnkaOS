@@ -21,11 +21,11 @@ make test   # otomatik testler (~45 sn): açılış, kabuk, diskler, ağ, ses, U
 `make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
 ok tuşları dahil) kabuğa gider.
 
-**Testler:** `make test` 16 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+**Testler:** `make test` 19 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
 QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
-klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
+klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), düzenleyici ve dosya yöneticisi (seri porttan tuşlarla), 9 farklı resim dosyasının piksel piksel doğru çözülmesi, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
 Sadece bazıları: `make test T="ag nvme"`; liste: `python3 tools/anka_test.py -l`; loglar: `build/test/`.
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
@@ -64,9 +64,13 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
   meteorlardan kaç; zamanla hızlanır, rekor `/ev/ucus_rekor.txt`'de saklanır.
 - `cizim`: fareyle boyama; renkler (1-8), fırça (+/-), Temizle, Kaydet (`/ev/cizim.ppm`).
 - `duzenle [dosya]`: metin düzenleyici — Türkçe karakterler, satır numaraları, Ctrl+S kaydet, Ctrl+F ara
-  (Enter: sonraki), Ctrl+G satıra git, Ctrl+K satırı kes / Ctrl+U yapıştır, fareyle imleç, Ctrl+Q çık.
-- `dosyalar [klasör]`: dosya yöneticisi — Enter / çift tık açar (klasör, `/bin`'de program, diğerleri
-  düzenleyicide), Backspace üst klasör, Ctrl+N yeni klasör, Delete sil (onaylı).
+  (Enter: sonraki), Ctrl+G satıra git, **Ctrl+Z geri al / Ctrl+Y yinele**, **seçim** (fareyle sürükle, Ctrl+A
+  tümü, Ctrl+B başlat + oklar), **Ctrl+C / Ctrl+X / Ctrl+V** (çok satırlı; seçim yoksa Ctrl+X satırı keser), Ctrl+Q çık.
+- `dosyalar [klasör]`: dosya yöneticisi — Enter / çift tık açar (klasör, program, resim Resim'de, diğerleri
+  düzenleyicide), Backspace üst klasör, Ctrl+N yeni klasör, **Ctrl+E yeniden adlandır**, **Ctrl+C / Ctrl+X /
+  Ctrl+V kopyala / taşı** (klasörler içleriyle; ad çakışırsa "ad (2)"), Delete sil (onaylı). Araç çubuğunda düğmeleri de var.
+- `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), BMP (24/32 bit),
+  PPM; +/- yakınlaştır, 0 sığdır, oklar kaydır, PgDn/PgUp klasördeki sonraki resim. Örnek: `/belgeler/resimler/gun_batimi.png`.
 - `piyano`: iki oktav piyano (fare ya da a s d f g h j k l ş i / w e t y u o p).
 - `cal <dosya.wav>`: WAV çalar (8/16 bit, mono/stereo, her örnekleme hızı); örnek: `cal /sistem/ses/ornek.wav`.
 - `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
@@ -248,6 +252,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
 - [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları

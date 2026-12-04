@@ -6,6 +6,7 @@
 #include "keyboard.h"
 #include "irq.h"
 #include "io.h"
+#include "uwin.h"
 
 #define KBD_DATA   0x60
 #define KBD_STATUS 0x64
@@ -139,7 +140,9 @@ static void handle_scancode(uint8_t sc) {
 
     // Ctrl+harf -> kontrol karakteri (tuşun US konumundaki harfine göre)
     if (ctrl && us_normal[code] >= 'a' && us_normal[code] <= 'z') {
-        if (us_normal[code] == 'c') ctrl_c_flag = true;
+        // Ctrl+C program durdurma isteği sadece terminal öndeyken: bir program penceresinde
+        // (ör. Düzenle) Ctrl+C o programın kendi tuşudur (kopyala)
+        if (us_normal[code] == 'c' && !uwin_focused_takes_keys()) ctrl_c_flag = true;
         push_key(us_normal[code] - 'a' + 1);
         return;
     }
@@ -170,7 +173,7 @@ void keyboard_inject_scancode(uint8_t sc) {
 // Seri konsoldan (Mac terminali / test betiği) gelen hazır karakter
 void keyboard_inject_char(uint32_t c) {
     uint64_t f = irq_save();
-    if (c == 3) ctrl_c_flag = true;
+    if (c == 3 && !uwin_focused_takes_keys()) ctrl_c_flag = true;
     push_key(c);
     irq_restore(f);
 }

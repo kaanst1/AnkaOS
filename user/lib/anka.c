@@ -251,3 +251,11 @@ uint32_t rand(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; retur
 int ayar_al(const char *ad, char *deger, size_t boyut) { return (int)syscall4(SYS_SETTING, 0, (long)ad, (long)deger, (long)boyut); }
 int ayar_yaz(const char *ad, const char *deger) { return (int)syscall4(SYS_SETTING, 1, (long)ad, (long)deger, 0); }
 int ayar_bilgi(int i, struct anka_setting *out) { return (int)syscall4(SYS_SETTING, 2, i, (long)out, 0); }
+
+char *strrchr(const char *s, int c) {
+    const char *last = NULL;
+    for (;; s++) {
+        if (*s == (char)c) last = s;
+        if (!*s) return (char *)last;
+    }
+}
