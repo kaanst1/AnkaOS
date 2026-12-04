@@ -4,6 +4,7 @@
 #include <limine.h>
 #include "io.h"
 #include "serial.h"
+#include "settings.h"
 #include "gdt.h"
 #include "idt.h"
 #include "gfx.h"
@@ -148,6 +149,7 @@ static void storage_init(void) {
     }
     vfs_mkdir(vfs_root(), "/tmp", false, NULL);
     vfs_mkdir(vfs_root(), "/ev", false, NULL);
+    settings_load();     // /sistem/ayarlar.txt: duvar kağıdı, ses, klavye, saat farkı
 
     if (r == STORE_EMPTY) {
         if (store_sync()) klog_ok("Disk ilk kez biçimlendirildi, dosyalar diske yazıldı");

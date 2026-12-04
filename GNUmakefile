@@ -121,6 +121,8 @@ build/user/ta.h: vendor/bearssl/build/brssl
 
 build/user/tls.o: user/lib/tls.c build/user/ta.h vendor/bearssl/inc/bearssl.h
 	$(CC) $(USER_TLS_CFLAGS) -c $< -o $@
+build/user/http.o: user/lib/http.c vendor/bearssl/inc/bearssl.h
+	$(CC) $(USER_TLS_CFLAGS) -c $< -o $@
 build/user/gfx.o: user/lib/gfx.c
 	@mkdir -p build/user
 	$(CC) $(USER_CFLAGS) -c $< -o $@
@@ -130,7 +132,7 @@ build/user/font.o: kernel/src/font.c          # kernel ile ortak font
 build/user/font_data.o: kernel/src/font_data.c
 	@mkdir -p build/user
 	$(CC) $(USER_CFLAGS) -c $< -o $@
-build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o build/user/gfx.o build/user/font.o build/user/font_data.o
+build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o build/user/http.o build/user/gfx.o build/user/font.o build/user/font_data.o
 	$(AR) rcs $@ $^
 
 USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))
@@ -152,6 +154,21 @@ build/bin/%: build/user/prog_%.o $(USER_LIB) user/linker.ld
 	@mkdir -p build/bin
 	$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld \
 		build/user/crt0.o $< --start-group build/user/libanka.a build/user/libbearssl.a --end-group -o $@
+
+# --- Paketler (kur ile ağdan kurulan programlar): paketler/kaynak/*.c -> paketler/<ad> + dizin.txt ---
+# İkili dosyalar repoya eklenir: kur onları GitHub'dan (raw.githubusercontent.com) HTTPS ile indirir.
+# Debug bilgisi atılır (strip): indirme küçük olsun, aynı kaynaktan aynı dosya çıksın.
+PAKETLER := $(patsubst paketler/kaynak/%.c,paketler/%,$(wildcard paketler/kaynak/*.c))
+build/user/pkg_%.o: paketler/kaynak/%.c
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+paketler/%: build/user/pkg_%.o $(USER_LIB) user/linker.ld
+	$(LD) -nostdlib -static -s -z max-page-size=0x1000 -z noexecstack -T user/linker.ld \
+		build/user/crt0.o $< --start-group build/user/libanka.a build/user/libbearssl.a --end-group -o $@
+paketler/dizin.txt: $(PAKETLER) paketler/kaynak/paketler.txt tools/paket_dizin.py
+	@python3 tools/paket_dizin.py paketler
+.PHONY: paketler
+paketler: paketler/dizin.txt
 
 # --- initrd: rootfs/ klasörü ustar arşivi olarak (Limine modülü) ---
 # COPYFILE_DISABLE: macOS'un ._ dosyalarını ekleme; ustar: pax başlıkları olmasın

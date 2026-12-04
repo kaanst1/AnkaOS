@@ -247,3 +247,7 @@ int snprintf(char *buf, size_t size, const char *fmt, ...) {
 static uint32_t rng = 2463534242u;
 void srand(uint32_t seed) { rng = seed ? seed : 1; }
 uint32_t rand(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+
+int ayar_al(const char *ad, char *deger, size_t boyut) { return (int)syscall4(SYS_SETTING, 0, (long)ad, (long)deger, (long)boyut); }
+int ayar_yaz(const char *ad, const char *deger) { return (int)syscall4(SYS_SETTING, 1, (long)ad, (long)deger, 0); }
+int ayar_bilgi(int i, struct anka_setting *out) { return (int)syscall4(SYS_SETTING, 2, i, (long)out, 0); }

@@ -576,6 +576,89 @@ def zamanlayici(t):
 
 
 @test
+def ayarlar(t):
+    """Ayarlar: ayar komutu, doğrulama, elle bozulmuş dosya, elektrik kesintisinden sonra korunma."""
+    disk = blank_disk(t.path("disk.img"), 64)
+    vm = t.vm(ahci=disk, sound=t.path("ses.wav"))
+    vm.boot()
+    expect_in("duvar      anka", vm.run("ayar"))
+    for k, v in [("duvar", "orman"), ("ses", "35"), ("klavye", "us"), ("saat_farki", "-5:30"), ("saniye", "hayir")]:
+        expect_in(f"{k} = {v}", vm.run(f"ayar {k} {v}"))
+    expect_in("geçersiz", vm.run("ayar ses 300"))
+    expect_in("geçersiz", vm.run("ayar saat_farki +15"))
+    expect_in("geçersiz", vm.run("ayar duvar mor"))
+    expect_in("diye bir ayar yok", vm.run("ayar renk mavi"))
+    expect_in("ana ses 35%", vm.run("ses"))
+    expect_in("US", vm.run("layout"))
+    expect_in("Türkçe", vm.run("layout tr"))            # eski komut da ayarı kalıcı değiştirir
+    vm.run("sync")
+    vm.stop(clean=False)
+    vm = t.vm(ahci=disk, name="vm2", sound=t.path("ses2.wav"))
+    vm.boot()
+    out = vm.run("cat /sistem/ayarlar.txt")
+    for line in ["duvar=orman", "ses=35", "klavye=tr", "saat_farki=-5:30", "saniye=hayir"]:
+        expect_in(line, out, "ayar dosyası")
+    expect_in("ana ses 35%", vm.run("ses"))
+    # Elle bozulmuş dosya: geçersiz satırlar yok sayılır, geçerliler uygulanır
+    vm.run("echo ses=999 > /sistem/ayarlar.txt")
+    vm.run("echo duvar=gece >> /sistem/ayarlar.txt")
+    vm.run("echo çöp satır >> /sistem/ayarlar.txt")
+    vm.run("sync")
+    vm.stop(clean=False)
+    vm = t.vm(ahci=disk, name="vm3")
+    vm.boot()
+    out = vm.run("ayar")
+    expect_in("duvar      gece", out)
+    expect_in("ses        80", out)
+
+
+@test
+def kur(t):
+    """Paket yöneticisi: yerel kaynaktan kur/çalıştır/güncelle/sil; bozuk dosya ve sistem programı reddedilir."""
+    www = t.path("www")
+    shutil.copytree(os.path.join(ROOT, "paketler"), www, ignore=shutil.ignore_patterns("kaynak"))
+    srv = FileServer(www)
+    try:
+        disk = blank_disk(t.path("disk.img"), 64)
+        vm = t.vm(ahci=disk)
+        vm.boot()
+        expect_in(f"10.0.2.2:{srv.port}", vm.run(f"kur kaynak http://10.0.2.2:{srv.port}"))
+        out = vm.run("kur liste", 30)
+        expect_in("takvim", out)
+        expect_in("yilan", out)
+        out = vm.run("kur takvim yilan", 60)
+        expect(out.count("SHA-256 doğrulandı") == 2, f"iki paket kurulmalıydı:\n{out}")
+        out = vm.run("takvim 5 2026")
+        expect_in("Mayıs 2026", out)
+        expect_in("19 Atatürk'ü Anma", out)
+        expect_in("            1  2  3\n 4  5  6  7  8  9 10\n", out, "takvim (1 Mayıs 2026 cuma)")
+        expect_in("zaten kurulu", vm.run("kur takvim", 30))
+        expect_in("sistem programı", vm.run("kur sil getir"))
+        expect_in("geçersiz paket adı", vm.run("kur ../bin/kabuk", 30))
+        # Kaynakta bozulmuş dosya: SHA-256 tutmaz, kurulmaz; eski sürüm yerinde kalır
+        with open(os.path.join(www, "takvim"), "r+b") as f:
+            f.seek(200)
+            f.write(b"\x00\x01\x02\x03")
+        lines = open(os.path.join(www, "dizin.txt"), encoding="utf-8").read().replace("takvim|1.0|", "takvim|1.1|")
+        open(os.path.join(www, "dizin.txt"), "w", encoding="utf-8").write(lines)
+        out = vm.run("kur guncelle", 60)
+        expect_in("SHA-256 özeti tutmuyor", out)
+        expect_in("Mayıs 2026", vm.run("takvim 5 2026"))
+        expect_in("güncellenebilir", vm.run("kur liste", 30))
+        # Kalıcılık: kurulan program yeniden açılışta da var
+        vm.run("sync")
+        vm.stop(clean=False)
+        vm = t.vm(ahci=disk, name="vm2")
+        vm.boot()
+        expect_in("Ocak 2027", vm.run("takvim 1 2027"))
+        expect_in("yilan kaldırıldı", vm.run("kur sil yilan"))
+        expect_in("bilinmeyen komut", vm.run("yilan").lower())
+        expect_in("yilan kurulu değil", vm.run("kur sil yilan"))
+    finally:
+        srv.close()
+
+
+@test
 def koruma(t):
     """Bellek koruması: kural çiğneyen programlar sonlandırılır, kernel ayakta kalır."""
     vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))

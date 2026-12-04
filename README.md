@@ -21,11 +21,11 @@ make test   # otomatik testler (~45 sn): açılış, kabuk, diskler, ağ, ses, U
 `make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
 ok tuşları dahil) kabuğa gider.
 
-**Testler:** `make test` 14 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+**Testler:** `make test` 16 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
 QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
-klavyeyle yazma, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
+klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
 Sadece bazıları: `make test T="ag nvme"`; liste: `python3 tools/anka_test.py -l`; loglar: `build/test/`.
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
@@ -72,8 +72,20 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
 - `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
 **Ses:** Intel HDA sürücüsü; `make run` sesi Mac'in hoparlörüne verir. `ses test` kısa bir melodi çalar,
 `ses 50` ana sesi ayarlar; oyunda ses efektleri var. Programlar `ses_ton()` / `ses_pcm()` ile ses çalar.
-Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / Uçuş** düğmelerinden de açılır; kabukta
+Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / Uçuş / Ayarlar** düğmelerinden de açılır; kabukta
 `ucus &` gibi arka planda başlatılabilir.
+
+**Ayarlar:** duvar kağıdı (anka, gece, deniz, orman, gri), ses seviyesi, klavye düzeni, saat farkı ve saatte
+saniye gösterimi diske kaydedilir, yeniden açılışta korunur. **Ayarlar** uygulamasından ya da terminalden:
+`ayar` (liste), `ayar duvar gece`, `ayar saat_farki +3` (gerçek bilgisayarın saati UTC tutuyorsa). Dosya:
+`/sistem/ayarlar.txt` (elle de düzenlenebilir; geçersiz satırlar yok sayılır).
+
+**Program kurma (`kur`):** ağdan program kurar. `kur liste` paketleri gösterir, `kur yilan` kurar,
+`kur guncelle` yeni sürümleri getirir, `kur sil yilan` kaldırır. Paketler bu repodaki `paketler/` dizininden
+(GitHub, HTTPS) iner; her dosyanın boyutu ve SHA-256 özeti `paketler/dizin.txt` ile doğrulanmadan kurulmaz.
+Kurulanlar `/programlar`'a gider (diske kaydedilir, kabuk orada da arar). Şu an: `takvim` (resmi tatilli aylık
+takvim), `yilan` (yılan oyunu). Yeni paket: kaynağı `paketler/kaynak/` altına koy, `paketler.txt`'ye ekle,
+`make paketler` (ikili dosyaları ve dizini üretir), commit + push. Farklı kaynak: `kur kaynak http://...`.
 
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
 `komut > dosya`, `komut >> dosya`. Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar,
@@ -174,6 +186,9 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/font.c`, `font_data.c` | Spleen 8x16 font (ASCII + Türkçe), `tools/bdf2c.py` ile üretilir |
 | `kernel/src/serial.c` | COM1 seri port: log çıkışı + konsol girişi (UTF-8, ok tuşları) |
 | `tools/anka_test.py` | Otomatik test paketi (`make test`) |
+| `kernel/src/settings.c` | Kalıcı ayarlar (`/sistem/ayarlar.txt`, `ayar` komutu, `SYS_SETTING`) |
+| `user/lib/http.c` | HTTP/HTTPS GET + SHA-256 (`getir` ve `kur` ortak) |
+| `paketler/` | `kur` ile kurulan programlar: kaynak (`kaynak/`), ikili dosyalar, `dizin.txt` (`make paketler`) |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
 | `kernel/src/acpi.c` | ACPI: RSDP -> XSDT -> MADT (Local APIC, I/O APIC, IRQ yönlendirme istisnaları) |
@@ -233,6 +248,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabuk user space'te: `/bin/kabuk`, arka plan işleri, `malloc`/`sbrk`, süreç ve dosya sistem çağrıları
 - [x] Kullanıcı programlarına soketler (`getir`, `hava`), pipe `|` ve yönlendirme `>`/`>>`, filtre programları
 - [x] Programlar için pencereler; oyun (`ucus`) ve çizim uygulaması (`cizim`)
+- [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
 - [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları
 - [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)

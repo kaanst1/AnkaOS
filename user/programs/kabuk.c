@@ -325,12 +325,12 @@ static void cmd_jobs(void) {
     if (!n) printf("  arka planda iş yok\n");
 }
 
-// /bin/<ad> ya da yol: programı başlat
+static bool program_path(const char *name, char *path, size_t size);
+
+// /bin/<ad>, /programlar/<ad> (kur ile kurulanlar) ya da yol: programı başlat
 static bool run_program(int argc, char **argv, bool background) {
     char path[300];
-    snprintf(path, sizeof path, strchr(argv[0], '/') ? "%s" : "/bin/%s", argv[0]);
-    struct anka_stat st;
-    if (stat(path, &st) < 0 || st.type) return false;
+    if (!program_path(argv[0], path, sizeof path)) return false;
 
     long pid = spawn(path, argv, argc);
     if (pid < 0) { error(argv[0], "başlatılamadı", pid); return true; }
@@ -381,10 +381,16 @@ static void cmd_help(void) {
         printf("%s\n", builtins[i][1]);
     }
     color(RENK_TURUNCU); printf("Programlar (/bin)\n  "); color(RENK_NORMAL);
-    struct anka_dirent e[32];
-    long n = readdir("/bin", e, 32);
+    static struct anka_dirent e[64];
+    long n = readdir("/bin", e, 64);
     for (long i = 0; i < n; i++) printf("%s ", e[i].name);
     printf("\n");
+    n = readdir("/programlar", e, 64);
+    if (n > 0) {
+        color(RENK_TURUNCU); printf("Kurulan programlar (/programlar, kur)\n  "); color(RENK_NORMAL);
+        for (long i = 0; i < n; i++) printf("%s ", e[i].name);
+        printf("\n");
+    }
     color(RENK_TURUNCU); printf("Çekirdek komutları\n"); color(RENK_NORMAL);
     static char list[4096];
     kcmd_list(list, sizeof list);
@@ -405,10 +411,19 @@ static void cmd_help(void) {
 
 // ---- çalıştırma ------------------------------------------------------------------
 
+// Arama sırası: /bin (sistem), /programlar (kur ile kurulanlar; diske kaydedilir)
 static bool program_path(const char *name, char *path, size_t size) {
-    snprintf(path, size, strchr(name, '/') ? "%s" : "/bin/%s", name);
     struct anka_stat st;
-    return stat(path, &st) == 0 && !st.type;
+    if (strchr(name, '/')) {
+        snprintf(path, size, "%s", name);
+        return stat(path, &st) == 0 && !st.type;
+    }
+    static const char *dirs[] = { "/bin", "/programlar" };
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, size, "%s/%s", dirs[i], name);
+        if (stat(path, &st) == 0 && !st.type) return true;
+    }
+    return false;
 }
 
 // Kabuk komutu ya da çekirdek komutu çalıştırır; ikisi de değilse false
@@ -501,7 +516,7 @@ static void run_pipeline(char **tok, int ntok) {
     for (int i = 1; i < n; i++) {
         if (!program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
             color(RENK_KIRMIZI);
-            printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları /bin programı olmalı\n", stage_argv[i][0]);
+            printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları program olmalı\n", stage_argv[i][0]);
             color(RENK_NORMAL);
             return;
         }

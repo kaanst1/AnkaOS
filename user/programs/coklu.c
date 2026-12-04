@@ -13,7 +13,11 @@ int main(int argc, char **argv) {
     if (n < 1 || n > MAX_KOPYA) { eprintf("coklu: kopya sayısı 1-%d olmalı\n", MAX_KOPYA); return 1; }
     char path[64];
     if (argv[2][0] == '/') snprintf(path, sizeof path, "%s", argv[2]);
-    else snprintf(path, sizeof path, "/bin/%s", argv[2]);
+    else {
+        struct anka_stat st;
+        snprintf(path, sizeof path, "/bin/%s", argv[2]);
+        if (stat(path, &st) != 0) snprintf(path, sizeof path, "/programlar/%s", argv[2]);   // kur ile kurulan
+    }
 
     long pids[MAX_KOPYA];
     uint64_t start = uptime_ms();

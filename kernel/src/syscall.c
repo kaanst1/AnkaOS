@@ -21,6 +21,7 @@
 #include "uwin.h"
 #include "net.h"
 #include "sound.h"
+#include "settings.h"
 
 #define EFAULT  -14   // geçersiz işaretçi
 #define EINVAL  -22
@@ -545,6 +546,36 @@ static int64_t sys_sound(uint64_t op, uint64_t a, uint64_t b, uint64_t c, uint64
     return -1;
 }
 
+static void copy_str(char *dst, const char *src, size_t n) {
+    size_t i = 0;
+    for (; src[i] && i + 1 < n; i++) dst[i] = src[i];
+    dst[i] = 0;
+}
+
+static int64_t sys_setting(uint64_t op, uint64_t a, uint64_t b, uint64_t c) {
+    char key[32], val[32];
+    switch (op) {
+    case 0:
+        if (!copy_user_string(a, key, sizeof key) || c == 0 || c > 4096 || !vmm_user_ok(b, c, true)) return EFAULT;
+        return settings_get(key, (char *)b, c) ? 0 : -1;
+    case 1:
+        if (!copy_user_string(a, key, sizeof key) || !copy_user_string(b, val, sizeof val)) return EFAULT;
+        return settings_set(key, val);
+    case 2: {
+        if (!vmm_user_ok(b, sizeof(struct anka_setting), true)) return EFAULT;
+        const char *k, *v, *d, *ch;
+        if (!settings_entry((int)a, &k, &v, &d, &ch)) return -1;
+        struct anka_setting *o = (struct anka_setting *)b;
+        copy_str(o->key, k, sizeof o->key);
+        copy_str(o->value, v, sizeof o->value);
+        copy_str(o->desc, d, sizeof o->desc);
+        copy_str(o->choices, ch, sizeof o->choices);
+        return 0;
+    }
+    }
+    return EINVAL;
+}
+
 static int64_t sys_random(uint64_t ubuf, uint64_t len) {
     if (len > 4096 || !vmm_user_ok(ubuf, len, true)) return EFAULT;
     bool hw = true;
@@ -646,6 +677,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
     case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
     case SYS_SOUND:      r = sys_sound(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
+    case SYS_SETTING:    r = sys_setting(f->rdi, f->rsi, f->rdx, f->r10); break;
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");

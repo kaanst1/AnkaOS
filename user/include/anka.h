@@ -47,6 +47,7 @@
 #define SYS_WIN_EVENT   38
 #define SYS_STDOUT_TTY  39
 #define SYS_SOUND       40
+#define SYS_SETTING     41
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -125,6 +126,13 @@ struct anka_task {
     uint64_t cpu_ms;
 };
 
+struct anka_setting {
+    char key[16];
+    char value[24];
+    char desc[64];
+    char choices[40];       // "a|b|c" ya da "0-100"
+};
+
 struct anka_netinfo {
     uint8_t up, configured, mac[6];
     uint32_t ip, mask, gateway, dns;     // ağ bayt sırası (ip & 0xFF = ilk oktet)
@@ -171,6 +179,10 @@ int ses_ton(int frekans, int ms, int ses, int dalga, int gecikme_ms);    // ses 
 int ses_pcm(const void *veri, size_t bayt, int hiz, int bit, int kanal, int ses);  // arka arkaya sıralanır
 int ses_kalan_ms(void);                                                   // sıradaki PCM'in kalan süresi
 void ses_sustur(void);
+// Kalıcı sistem ayarları (/sistem/ayarlar.txt): duvar, ses, klavye, saat_farki, saniye
+int ayar_al(const char *ad, char *deger, size_t boyut);   // 0 başarılı
+int ayar_yaz(const char *ad, const char *deger);          // 0 başarılı, -1 böyle ayar yok, -2 geçersiz değer
+int ayar_bilgi(int i, struct anka_setting *out);          // i. ayar; -1: yok
 bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
 int set_stdout(int h);                                    // -1: ekran
 bool ctrl_c_pressed(void);
@@ -182,6 +194,20 @@ long tls_write(const void *data, size_t len);
 long tls_read(void *buf, size_t max);       // 0: bağlantı bitti, < 0 hata
 void tls_close(void);
 const char *tls_error(void);                // son hatanın açıklaması
+
+// HTTP/HTTPS GET (HTTP/1.0, yönlendirme izlemez). 0: cevap alındı (durum koduna bak), < 0: hata
+struct http_response {
+    char *raw, *body;       // body: başlıklardan sonrası (raw içinde)
+    size_t len;             // gövde uzunluğu
+    int status;             // 200, 404...
+    char status_line[64];   // "HTTP/1.1 200 OK"
+    uint64_t ms;
+};
+int http_get(const char *url, struct http_response *out, bool verbose);  // verbose: TLS bilgi satırı
+void http_free(struct http_response *r);
+const char *http_error(void);
+void sha256(const void *data, size_t len, uint8_t out[32]);
+void sha256_hex(const void *data, size_t len, char out[65]);
 extern bool anka_ignore_epipe;   // false ise boru kapanınca write programı sonlandırır (SIGPIPE gibi)
 long wait_pid(long pid, bool block);                     // çıkış kodu; E_CALISIYOR / E_COCUK_YOK
 int kill(long pid);

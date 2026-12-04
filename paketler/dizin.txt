@@ -1,0 +1,3 @@
+# AnkaOS paket dizini (tools/paket_dizin.py üretir; elle düzenleme)
+takvim|1.0|16808|2ab1b564f90faa2f42165b411471f5b2379995b006a436ecd1338e974dee46e5|Aylık takvim, bugün ve resmi tatiller işaretli (takvim [ay [yıl]])
+yilan|1.0|20904|0770f53c9c2fbf853827cfc67bb25fe48f06f66e0a2ddc4333bb20ff9e2204aa|Yılan oyunu (pencerede; ok tuşları, boşluk duraklatır)

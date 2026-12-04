@@ -3,6 +3,7 @@
 #include "rtc.h"
 #include "io.h"
 #include "irq.h"
+#include "settings.h"
 
 #define CMOS_ADDR 0x70
 #define CMOS_DATA 0x71
@@ -52,6 +53,8 @@ void rtc_read(struct rtc_time *t) {
     }
     if (!(status_b & 0x02)) b.hour = (uint8_t)(b.hour % 12 + (pm ? 12 : 0)); // 12 saat modu (12 AM = 0)
     b.year += 2000;
+    int off = settings_clock_offset_min();      // ayar: saat farkı (RTC UTC tutuyorsa vb.)
+    if (off) rtc_from_unix((uint64_t)((int64_t)rtc_to_unix(&b) + (int64_t)off * 60), &b);
     *t = b;
 }
 

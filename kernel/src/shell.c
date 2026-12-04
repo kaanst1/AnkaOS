@@ -29,6 +29,7 @@
 #include "usb.h"
 #include "nvme.h"
 #include "sound.h"
+#include "settings.h"
 
 #define LINE_MAX     200
 #define HISTORY_SIZE 16
@@ -164,8 +165,7 @@ static void cmd_about(int argc, char **argv) {
 }
 
 static void cmd_layout(int argc, char **argv) {
-    if (argc >= 2 && streq(argv[1], "tr")) keyboard_set_layout(KBD_LAYOUT_TR_Q);
-    else if (argc >= 2 && streq(argv[1], "us")) keyboard_set_layout(KBD_LAYOUT_US);
+    if (argc >= 2 && (streq(argv[1], "tr") || streq(argv[1], "us"))) settings_set("klavye", argv[1]);   // kalıcı
     else if (argc >= 2) { kprintf("Kullanım: layout [tr|us]\n"); return; }
     kprintf("Klavye düzeni: %s\n", keyboard_get_layout() == KBD_LAYOUT_TR_Q ? "Türkçe Q (tr)" : "US (us)");
 }
@@ -670,9 +670,7 @@ static void cmd_ses(int argc, char **argv) {
     if (argc >= 2 && streq(argv[1], "bip")) { sound_tone(880, 150, 70, SOUND_SQUARE, 0); return; }
     if (argc >= 2 && streq(argv[1], "sustur")) { sound_stop(); kprintf("Susturuldu\n"); return; }
     if (argc >= 2 && argv[1][0] >= '0' && argv[1][0] <= '9') {
-        uint32_t v = 0;
-        for (const char *p = argv[1]; *p >= '0' && *p <= '9'; p++) v = v * 10 + (uint32_t)(*p - '0');
-        sound_set_master(v);
+        if (settings_set("ses", argv[1]) != SETTING_OK) { kprintf("Ses seviyesi 0-100 olmalı\n"); return; }
         kprintf("Ana ses: %u%%\n", sound_get_master());
         return;
     }
@@ -681,6 +679,41 @@ static void cmd_ses(int argc, char **argv) {
     kprintf("  Intel HDA, %s\n  çıkış: %s (pin %d -> DAC %d), 48 kHz 16 bit stereo\n", si.codec, si.pin_kind, si.out_nid, si.dac_nid);
     kprintf("  ana ses %u%%, çalan ses %d, toplam %lu sn çalındı\n", sound_get_master(), sound_active_voices(), si.frames_played / 48000);
     kprintf("  Kullanım: ses test | ses bip | ses <0-100> | ses sustur\n");
+}
+
+static void cmd_ayar(int argc, char **argv) {
+    if (argc == 1) {
+        for (int i = 0; i < settings_count(); i++) {
+            const char *k, *v, *d, *c;
+            settings_entry(i, &k, &v, &d, &c);
+            console_set_color(0xF48C06);
+            kprintf("  %-11s", k);
+            console_set_color(COLOR_TEXT);
+            kprintf("%-8s", v);
+            console_set_color(0x8D8B85);
+            kprintf(" %s (%s)\n", d, c);
+            console_set_color(COLOR_TEXT);
+        }
+        kprintf("Değiştirmek için: ayar <ad> <değer>   (kayıt: %s)\n", SETTINGS_FILE);
+        return;
+    }
+    if (argc == 2) {
+        char v[32];
+        if (settings_get(argv[1], v, sizeof v)) kprintf("%s\n", v);
+        else kprintf("ayar: '%s' diye bir ayar yok (liste: ayar)\n", argv[1]);
+        return;
+    }
+    int r = settings_set(argv[1], argv[2]);
+    if (r == SETTING_UNKNOWN) { kprintf("ayar: '%s' diye bir ayar yok (liste: ayar)\n", argv[1]); return; }
+    if (r == SETTING_INVALID) {
+        for (int i = 0; i < settings_count(); i++) {
+            const char *k, *v, *d, *c;
+            settings_entry(i, &k, &v, &d, &c);
+            if (streq(k, argv[1])) kprintf("ayar: '%s' geçersiz; %s için seçenekler: %s\n", argv[2], k, c);
+        }
+        return;
+    }
+    kprintf("%s = %s\n", argv[1], argv[2]);
 }
 
 static void cmd_usb(int argc, char **argv) {
@@ -1027,6 +1060,7 @@ static const struct command commands[] = {
     { "cekirdek","işlemciler: cekirdek [test [sınır]]", cmd_cekirdek },
     { "fat",     "FAT32 disk (/fat): fat [yaz]",       cmd_fat },
     { "usb",     "takılı USB aygıtları",               cmd_usb },
+    { "ayar",    "ayarlar: ayar [ad [değer]]",         cmd_ayar },
     { "ses",     "ses: ses [test|bip|0-100|sustur]",   cmd_ses },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },

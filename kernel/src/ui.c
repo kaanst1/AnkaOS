@@ -8,6 +8,7 @@
 #include "console.h"
 #include "mouse.h"
 #include "rtc.h"
+#include "settings.h"
 #include "timer.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -50,6 +51,7 @@ static const struct launcher launchers[] = {
     { "Çizim",    "/bin/cizim",    NULL },
     { "Piyano",   "/bin/piyano",   NULL },
     { "Uçuş",     "/bin/ucus",     NULL },
+    { "Ayarlar",  "/bin/ayarlar",  NULL },
 };
 #define LAUNCH_COUNT (int)(sizeof launchers / sizeof launchers[0])
 static int64_t launch_x0[LAUNCH_COUNT], launch_x1[LAUNCH_COUNT];
@@ -65,8 +67,10 @@ static void draw_clock(bool force) {
     if (t.second == last_second && !force) return;
     last_second = t.second;
     char buf[32];
-    ksnprintf(buf, sizeof buf, "%02u.%02u.%04u  %02u:%02u:%02u",
-              t.day, t.month, t.year, t.hour, t.minute, t.second);
+    if (settings_show_seconds())
+        ksnprintf(buf, sizeof buf, "%02u.%02u.%04u  %02u:%02u:%02u", t.day, t.month, t.year, t.hour, t.minute, t.second);
+    else
+        ksnprintf(buf, sizeof buf, "%02u.%02u.%04u  %02u:%02u", t.day, t.month, t.year, t.hour, t.minute);
     int64_t w = gfx_text_width(buf);
     clock_x = bg->w - w - 12;
     surf_text(bg, clock_x, (WM_TOPBAR_H - FONT_HEIGHT) / 2, buf, UI_COLOR_TEXT, COLOR_BAR);
@@ -106,15 +110,37 @@ static void draw_topbar(void) {
     draw_clock(true);
 }
 
+// Duvar kağıdı temaları (ayar: duvar=...): üstten alta degrade + köşe yazısının rengi
+static const struct { const char *name; uint32_t top, bottom, mark; } walls[] = {
+    { "anka",  COLOR_SKY_TOP, COLOR_SKY_BOTTOM, 0xF8A65A },
+    { "gece",  0x070814,      0x2B2D6E,         0x6C6FB8 },
+    { "deniz", 0x03256C,      0x2BB3C0,         0x9BE3EA },
+    { "orman", 0x0F2417,      0x5A8F3C,         0xA8CF8E },
+    { "gri",   0x2B2D42,      0x6C6F85,         0xA0A2B4 },
+};
+static int wall = 0;
+static volatile int wall_pending = -1;      // ayar değişti: UI görevi kilit altında yeniden çizer
+static volatile bool topbar_pending;
+
 static void paint_wallpaper(void) {
     for (int64_t y = WM_TOPBAR_H; y < bg->h; y++)
-        surf_fill(bg, 0, y, bg->w, 1, gfx_lerp(COLOR_SKY_TOP, COLOR_SKY_BOTTOM, (uint64_t)y, (uint64_t)bg->h));
+        surf_fill(bg, 0, y, bg->w, 1, gfx_lerp(walls[wall].top, walls[wall].bottom, (uint64_t)y, (uint64_t)bg->h));
     // Köşede soluk büyük bir "AnkaOS" yazısı
     const char *mark = "AnkaOS";
     int scale = 4;
     int64_t w = gfx_text_width(mark) * scale;
-    surf_text_scaled(bg, bg->w - w - 40, bg->h - 16 * scale - 30, mark, 0xF8A65A, scale);
+    surf_text_scaled(bg, bg->w - w - 40, bg->h - 16 * scale - 30, mark, walls[wall].mark, scale);
 }
+
+void ui_set_wallpaper(const char *name) {
+    for (int i = 0; i < (int)(sizeof walls / sizeof walls[0]); i++) {
+        const char *a = walls[i].name, *b = name;
+        while (*a && *a == *b) { a++; b++; }
+        if (*a == *b) { wall_pending = i; return; }
+    }
+}
+
+void ui_refresh_clock(void) { topbar_pending = true; }
 
 // ---- Terminal ----------------------------------------------------------------
 
@@ -323,6 +349,14 @@ void ui_poll(void) {
     struct mouse_state m;
     if (mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
     uwin_route_keys();          // öndeki pencere bir programınsa tuşlar ona
+
+    if (bg && wall_pending >= 0) {
+        wall = wall_pending;
+        wall_pending = -1;
+        paint_wallpaper();
+        wm_invalidate((struct rect){ 0, WM_TOPBAR_H, bg->w, bg->h - WM_TOPBAR_H });
+    }
+    if (bg && topbar_pending) { topbar_pending = false; draw_topbar(); }
 
     uint64_t now = timer_ticks();
     if (now >= next_clock_check) {

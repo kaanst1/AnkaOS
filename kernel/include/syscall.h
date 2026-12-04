@@ -47,8 +47,16 @@
 #define SYS_STDOUT_TTY  39  // () -> 1: çıktı ekrana gidiyor, 0: pipe/dosyaya yönlendirilmiş
 struct interrupt_frame;
 bool syscall_lockfree(struct interrupt_frame *f);   // kilitsiz yol (bkz. syscall.c)
+#define SYS_SETTING     41  // (işlem, a, b, c): 0 oku(ad, tampon, boyut), 1 yaz(ad, değer), 2 bilgi(i, struct anka_setting *)
 #define SYS_SOUND       40  // (işlem, a, b, c, d): 0 ton, 1 PCM, 2 sustur, 3 kalan PCM ms, 4 ses var mı
 
 #define SYSCALL_VECTOR 0x80
 
 void syscall_dispatch(struct interrupt_frame *f);
+
+struct anka_setting {
+    char key[16];
+    char value[24];
+    char desc[64];
+    char choices[40];
+};
