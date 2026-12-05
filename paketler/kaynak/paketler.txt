@@ -1,3 +1,4 @@
 # Paket listesi: ad|sürüm|açıklama   (make paketler -> paketler/<ad> + paketler/dizin.txt)
 takvim|1.0|Aylık takvim, bugün ve resmi tatiller işaretli (takvim [ay [yıl]])
 yilan|1.0|Yılan oyunu (pencerede; ok tuşları, boşluk duraklatır)
+2048|1.0|2048 sayı kaydırma oyunu (pencerede; ok tuşları, U geri alır)
