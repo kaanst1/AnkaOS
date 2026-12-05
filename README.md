@@ -26,8 +26,8 @@ QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların 
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
 klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), düzenleyici ve dosya yöneticisi (seri porttan tuşlarla), 9 farklı resim dosyasının piksel piksel doğru çözülmesi, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış, kabuk sözdizimi ve betikler, cron tarihleri
-(Python takvimiyle doğrulanmış) ve gerçek dakika tetiklemesi, **dayanıklılık**: program/boru/`$( )`/TCP/PNG/
-zamanlayıcı karışık iş yükü 140 kez çalışır, fiziksel sayfa, görev ve dosya sayısı birebir aynı kalmalı (`mem ham`).
+(Python takvimiyle doğrulanmış) ve gerçek dakika tetiklemesi, **dayanıklılık**: program/boru/`$( )`/TCP/PNG/pencere
+aç-öldür/disk yazma ve `sync`/zamanlayıcı karışık iş yükü 140 kez çalışır, fiziksel sayfa, görev ve dosya sayısı birebir aynı kalmalı (`mem ham`).
 Kasıtlı bir sızıntıyla (görev ortamı serbest bırakılmadan) testin kaldığı doğrulandı; 1000 turda da değişim yok.
 Sadece bazıları: `make test T="ag nvme"`; liste: `python3 tools/anka_test.py -l`; loglar: `build/test/`.
 
@@ -56,7 +56,7 @@ için tırnak: `cat "/ev/a (2)/not.txt"`, `'tek tırnak içi olduğu gibi'`, çi
 sadece o komuta verir; `ortam` programı listeler.
 **Betikler:** `if/elif/else/fi`, `for x in …`, `while`/`until … do … done`, `break`/`continue`, `[ … ]`/`test`,
 `$((i + 1))`; `kabuk betik.sh a b` ya da doğrudan `/ev/betik.sh` (ELF olmayan dosya kabukla çalışır), `$0 $1 $# $@`,
-`shift`, `exit n`, `source dosya`, `kabuk -c 'komut'`. Tırnaksız değişkenler boşluktan kelimelere bölünür.
+`shift`, `exit n`, `source dosya`, `kabuk -c 'komut'`, `a & b` (a arka planda), `$!` ve `wait [no]`. Tırnaksız değişkenler boşluktan kelimelere bölünür.
 **Komut yerine koyma:** `n=$(cat x | say)`, `for f in $(ls); do …`, `"$(komut)"` (iç içe olabilir; komut kabuk
 değişkenlerini görür, sondaki satır sonları atılır).
 **Zamanlanmış görevler:** `zamanla ekle "*/10 9-17 * * 1-5" komut` (cron biçimi: dakika saat gün ay
@@ -278,6 +278,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
+- [x] Kabukta `a & b`, `$!`, `wait`; programa 1 KiB'a kadar argüman (eskiden 128 bayt)
 - [x] Dayanıklılık testi: 1000 turluk karışık iş yükünde bellek/görev sızıntısı yok (`mem ham`)
 - [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük)
 - [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır

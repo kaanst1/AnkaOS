@@ -170,6 +170,14 @@ static bool st_split(const char *t, struct stmts *st) {
             if (b == p) return false;
         }
         if (c == '\n' || c == ';') { st_add(st, start, (size_t)(p - start)); start = p + 1; }
+        // "a & b": a arka planda, ardından b ("a &" ayrı ifade). && ve 2>&1 / >& ayırıcı değil.
+        if (c == '&') {
+            if (p[1] == '&') { p++; continue; }
+            if (p > t && p[-1] == '>') continue;
+            const char *r = p + 1;
+            while (*r == ' ' || *r == '\t') r++;
+            if (*r && *r != '\n' && *r != ';') { st_add(st, start, (size_t)(p + 1 - start)); start = p + 1; }
+        }
     }
 }
 

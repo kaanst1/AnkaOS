@@ -213,10 +213,10 @@ static int64_t sys_sbrk(int64_t inc) {
 // ---- süreçler -----------------------------------------------------------------
 
 // Kullanıcının argv dizisini kernel tamponlarına kopyalar
-static int copy_user_argv(uint64_t uargv, uint64_t argc, char bufs[][128], char **out) {
+static int copy_user_argv(uint64_t uargv, uint64_t argc, char bufs[][USER_ARG_MAX], char **out) {
     if (argc == 0 || argc > USER_MAX_ARGS || !vmm_user_ok(uargv, argc * 8, false)) return EFAULT;
     for (uint64_t i = 0; i < argc; i++) {
-        if (!copy_user_string(((uint64_t *)uargv)[i], bufs[i], 128)) return EFAULT;
+        if (!copy_user_string(((uint64_t *)uargv)[i], bufs[i], USER_ARG_MAX)) return EFAULT;
         out[i] = bufs[i];
     }
     return 0;
@@ -224,7 +224,7 @@ static int copy_user_argv(uint64_t uargv, uint64_t argc, char bufs[][128], char 
 
 static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc, uint64_t in_p1, uint64_t out_p1) {
     char path[VFS_PATH_MAX];
-    char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
+    char (*bufs)[USER_ARG_MAX] = kmalloc(USER_MAX_ARGS * USER_ARG_MAX);
     if (!bufs) return ENOMEM;
     char *argv[USER_MAX_ARGS];
     int64_t r = copy_user_string(upath, path, sizeof path) ? copy_user_argv(uargv, argc, bufs, argv) : EFAULT;
@@ -384,7 +384,7 @@ static bool kcmd_redirect(const char *s) {
 }
 
 static int64_t sys_kcmd(uint64_t uargv, uint64_t argc) {
-    char (*bufs)[128] = kmalloc(USER_MAX_ARGS * 128);
+    char (*bufs)[USER_ARG_MAX] = kmalloc(USER_MAX_ARGS * USER_ARG_MAX);
     if (!bufs) return ENOMEM;
     char *argv[USER_MAX_ARGS];
     int64_t r = copy_user_argv(uargv, argc, bufs, argv);

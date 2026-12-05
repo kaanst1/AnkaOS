@@ -176,6 +176,22 @@ void check_jobs(void) {
     }
 }
 
+// wait: tüm arka plan işlerini, wait <no>: o programı bekle (kaydı toplanır; $? = çıkış kodu)
+static void cmd_wait(int argc, char **argv) {
+    if (argc < 2) {
+        for (int i = 0; i < MAX_JOBS; i++)
+            if (jobs[i].used) { last_status = (int)wait_pid(jobs[i].pid, true); jobs[i].used = false; }
+        return;
+    }
+    for (int a = 1; a < argc; a++) {
+        long pid = atoi(argv[a][0] == '#' ? argv[a] + 1 : argv[a]);
+        for (int i = 0; i < MAX_JOBS; i++) if (jobs[i].used && jobs[i].pid == pid) jobs[i].used = false;
+        long code = wait_pid(pid, true);
+        last_status = code == E_COCUK_YOK ? 127 : (int)code;
+        if (code == E_COCUK_YOK) eprintf("wait: #%s bu kabuğun programı değil\n", argv[a]);
+    }
+}
+
 static void cmd_jobs(void) {
     int n = 0;
     for (int i = 0; i < MAX_JOBS; i++) {
@@ -254,12 +270,13 @@ static bool run_program(int argc, char **argv, bool background) {
     if (pid < 0) { error(argv[0], "başlatılamadı", pid); last_status = 126; return true; }
     last_status = 0;
     if (background) {
+        last_bg_pid = pid;
         int slot = -1;
         for (int i = 0; i < MAX_JOBS; i++) if (!jobs[i].used) { slot = i; break; }
-        if (slot < 0) { printf("Çok fazla arka plan işi; bu iş beklenmeden çalışacak\n"); return true; }
+        if (slot < 0) { eprintf("Çok fazla arka plan işi; bu iş izlenmeden çalışacak (wait #%ld ile beklenebilir)\n", pid); return true; }
         jobs[slot] = (struct job){ pid, ++job_serial, "", true };
         snprintf(jobs[slot].name, sizeof jobs[slot].name, "%s", argv[0]);
-        color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", job_serial, pid); color(RENK_NORMAL);
+        if (interactive) { color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", job_serial, pid); color(RENK_NORMAL); }
         return true;
     }
     long code = wait_pid(pid, true);
@@ -287,6 +304,7 @@ const char *builtins[][2] = {
     { "rm",      "sil: rm [-r] yol" },
     { "ps",      "görevler" },
     { "kill",    "görevi durdur: kill <id>" },
+    { "wait",    "arka plan işini bekle: wait [no] ($! son başlatılan)" },
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
     { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
     { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
@@ -457,6 +475,7 @@ bool run_internal(int argc, char **argv) {
         else printf("Görev #%s'e durma sinyali gönderildi\n", argv[1]);
     }
     else if (!strcmp(c, "jobs")) cmd_jobs();
+    else if (!strcmp(c, "wait")) cmd_wait(argc, argv);
     else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
     else {
         long r = kcmd(argv, argc);

@@ -156,6 +156,7 @@ static size_t expand_var(const char *s, size_t *w) {
         val = joined;
         used = 2;
     }
+    else if (s[1] == '!') { snprintf(num, sizeof num, "%ld", last_bg_pid); val = num; used = 2; }
     else if (s[1] == '?') { snprintf(num, sizeof num, "%d", last_status); val = num; used = 2; }
     else if (s[1] == '$') { snprintf(num, sizeof num, "%ld", getpid()); val = num; used = 2; }
     else if (s[1] == '{') {

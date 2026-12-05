@@ -20,6 +20,8 @@ bool exit_requested;         // exit komutu: betik/kabuk biter
 bool aborted;                // Ctrl+C ile kesildi: döngü ve betik durur
 char **posv;                 // konumsal argümanlar: $0 $1 ... (betik ya da -c)
 int posc;
+long last_bg_pid;
+bool interactive;
 
 void error(const char *cmd, const char *what, long err) {
     last_status = 1;
@@ -49,6 +51,7 @@ int main(int argc, char **argv) {
         return run_file(argv[1]);
     }
 
+    interactive = true;
     color(RENK_TURUNCU); printf("kabuk");
     color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
     printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);

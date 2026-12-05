@@ -32,6 +32,8 @@ extern bool exit_requested;             // exit komutu: betik/kabuk biter
 extern bool aborted;                    // Ctrl+C ile kesildi: döngü ve betik durur
 extern char **posv;                     // konumsal argümanlar: $0 $1 ... (betik ya da -c)
 extern int posc;
+extern long last_bg_pid;                // $! : son arka plan programı
+extern bool interactive;                // istemli kip (betik ve -c değil)
 
 void color(uint32_t c);
 void error(const char *cmd, const char *what, long err);    // "komut: ne: hata" (stderr), $? = 1

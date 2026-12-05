@@ -142,7 +142,7 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
         for (int i = argc - 1; i >= 0; i--) {
             uint64_t len = 0;
             while (argv[i][len]) len++;
-            if (len + 1 > pos - 512) { argc = i; break; }   // sığmayanları at (argv için yer bırak)
+            if (len + 1 > pos - 512) { *err = "argümanlar çok uzun"; break; }   // argv[] için yer kalsın
             pos -= len + 1;
             for (uint64_t k = 0; k <= len; k++) page[pos + k] = (uint8_t)argv[i][k];
             ptrs[i] = page_base + pos;

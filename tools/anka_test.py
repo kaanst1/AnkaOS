@@ -523,6 +523,15 @@ def betik(t):
     expect(out("kabuk /ev/b.sh 1 2 3; echo kod $?") == "betik: /ev/b.sh 3 1 2\ntoplam 6\nbüyük\nkod 3", "kabuk betik.sh")
     expect(out("/ev/b.sh 4 5 | bul toplam") == "toplam 9", "betik doğrudan ve boruda")
     expect(out("kabuk -c 'echo c:$1 $#' bir iki") == "c:bir 2", "kabuk -c")
+    uzun = "x" * 500                                  # satır sınırı 600 bayt; argüman sınırı eskiden 128 idi
+    expect(out(f"kabuk -c 'echo {uzun} | say'").startswith("1 satır, 1 kelime, 501"), "uzun -c argümanı")
+    # & ayırıcı, $!, wait
+    r = out("kabuk -c 'yuk 1000 & echo önce; wait $!; echo kod $?'")
+    expect(r.startswith("önce") and "asal" in r and r.endswith("kod 0"), f"a & b, wait $!:\n{r}")
+    r = out("kabuk -c 'merhaba & p=$!; [ $p -gt 0 ] && echo pid-var; wait'")
+    expect("pid-var" in r and "Merhaba!" in r, f"$! ve wait:\n{r}")
+    expect_in("bu kabuğun programı değil", vm.run("wait 99999"))
+    expect(out("echo 2 2>&1 | say").startswith("1 satır"), "2>&1 & ayırıcı sayılmaz")
     vm.run("echo 'V=kaynak; shift' > /ev/v.sh")
     expect(out(". /ev/v.sh; echo $V") == "kaynak", "source / .")
     # $(komut)
@@ -606,14 +615,14 @@ def zamanla(t):
 
 @test
 def dayaniklilik(t):
-    """Dayanıklılık: aynı iş yükü 140 kez (program, boru, $( ), ortam, dosya, PNG, TCP, zamanla) -> sızıntı yok."""
+    """Dayanıklılık: aynı iş yükü 140 kez (program, boru, $( ), ortam, dosya, pencere, disk, TCP, zamanla) -> sızıntı yok."""
     www = t.path("www")
     os.makedirs(www)
     with open(os.path.join(www, "veri.bin"), "wb") as f:
         f.write(os.urandom(20000))
     srv = FileServer(www)
     try:
-        vm = t.vm()
+        vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
         vm.boot()
         work = [
             "merhaba > /tmp/m.txt",
@@ -626,6 +635,10 @@ def dayaniklilik(t):
             "resim -b /belgeler/resimler/gun_batimi.png > /tmp/r.txt",
             f"getir http://10.0.2.2:{srv.port}/veri.bin > /tmp/g.txt",
             "getir http://10.0.2.2:1/yok > /tmp/g2.txt 2> /tmp/e2.txt",
+            "resim /belgeler/resimler/gun_batimi.png & sleep 100 > /tmp/sl.txt; kill $! > /tmp/kl.txt; wait $!",
+            "merhaba & wait $!",
+            "echo $i > /ev/kalici.txt",
+            "if [ $((i % 10)) -eq 0 ]; then sync; fi",
             "echo $i > /tmp/sayac.txt",
         ]
         script = ["i=0", "while [ $i -lt $1 ]; do"] + ["  " + w for w in work] + ["  i=$((i+1))", "done"]
@@ -634,8 +647,13 @@ def dayaniklilik(t):
         vm.run("zamanla ekle @her 1sn echo z '|' say")     # arka planda eşzamanlı başlatmalar
 
         def mem():
-            vm.run("rm /sistem/zamanla.log 2> /tmp/x")
-            return {k: int(v) for k, v in (kv.split("=") for kv in vm.run("mem ham").split())}
+            # Saniyede bir çalışan zamanla görevine denk gelmemek için birkaç örnekten en sakini (en az görev)
+            samples = []
+            for _ in range(4):
+                vm.run("rm /sistem/zamanla.log 2> /tmp/x")
+                samples.append({k: int(v) for k, v in (kv.split("=") for kv in vm.run("mem ham").split())})
+                time.sleep(0.35)
+            return min(samples, key=lambda m: (m["gorev"], m["sayfa"]))
 
         def rounds(n):
             t0 = time.time()
@@ -659,6 +677,8 @@ def dayaniklilik(t):
         expect_in("20001 bayt", vm.run("cat /tmp/g.txt | say"))
         expect_in("bağlanılamadı", vm.run("cat /tmp/e2.txt"))
         expect_in("3 satır", vm.run("cat /tmp/k.txt"))
+        expect_in("durma sinyali", vm.run("cat /tmp/kl.txt"))
+        expect(vm.run("cat /ev/kalici.txt").strip() == "59", "disk dosyası")
     finally:
         srv.close()
 

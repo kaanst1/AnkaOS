@@ -7,6 +7,7 @@
 #define USER_STACK_TOP   0x00007FFFFFFFF000ULL
 #define USER_STACK_PAGES 16                      // 64 KiB
 #define USER_MAX_ARGS    16
+#define USER_ARG_MAX     1024     // bir argümanın en fazla uzunluğu (NUL dahil); toplamı yığının ilk sayfasına sığmalı
 
 #define USER_HEAP_LIMIT  0x0000600000000000ULL   // sbrk en fazla buraya kadar büyür
 
