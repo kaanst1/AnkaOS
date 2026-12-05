@@ -178,6 +178,8 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     // Standart giriş/çıkış: ebeveynin verdiği pipe uçları (çocuk çalışmaya başlamadan önce)
     if (io_from && in_h >= 0) t->stdin_h = handle_dup_to(io_from, in_h, t);
     if (io_from && out_h >= 0) t->stdout_h = handle_dup_to(io_from, out_h, t);
+    // Çıktı verilmediyse ebeveynin çıktısını devralır (kabuk $(komut) ya da yönlendirilmiş betik içinden)
+    else if (io_from && io_from->stdout_h >= 0) t->stdout_h = handle_dup_to(io_from, io_from->stdout_h, t);
     if (t->stdin_h < -1) t->stdin_h = -1;
     if (t->stdout_h < -1) t->stdout_h = -1;
     // Standart hata ebeveynden devralınır (kabuk "2> dosya" / "2>&1" için kendi stderr'ini ayarlayıp başlatır)

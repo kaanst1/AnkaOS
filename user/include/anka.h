@@ -187,7 +187,7 @@ int ayar_al(const char *ad, char *deger, size_t boyut);   // 0 başarılı
 int ayar_yaz(const char *ad, const char *deger);          // 0 başarılı, -1 böyle ayar yok, -2 geçersiz değer
 int ayar_bilgi(int i, struct anka_setting *out);          // i. ayar; -1: yok
 bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
-int set_stdout(int h);                                    // -1: ekran
+int set_stdout(int h);                                    // -1: ekran; önceki değeri döner (geri yüklemek için)
 // Ortam değişkenleri (görev başına; başlatılan programlar kopyasını alır). getenv'in döndürdüğü
 // metin bir sonraki getenv çağrısına kadar geçerli.
 const char *getenv(const char *name);                       // yoksa NULL

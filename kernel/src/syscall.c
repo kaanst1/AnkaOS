@@ -566,15 +566,17 @@ static int64_t sys_setenv(uint64_t uname, uint64_t uvalue) {
 static int64_t sys_set_stderr(int64_t h) {
     struct task *t = task_current();
     if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
+    int prev = t->stderr_h;
     t->stderr_h = h < -2 ? -1 : (int)h;
-    return 0;
+    return prev;                    // önceki değer: kabuk geri yükler
 }
 
 static int64_t sys_set_stdout(int64_t h) {
     struct task *t = task_current();
     if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
+    int prev = t->stdout_h;
     t->stdout_h = h < 0 ? -1 : (int)h;
-    return 0;
+    return prev;
 }
 
 static int64_t sys_netinfo(uint64_t u) {

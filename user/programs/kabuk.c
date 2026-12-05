@@ -387,6 +387,80 @@ static bool word_end(const char *s) {
            (*s == '&' && (s[1] == ' ' || !s[1] || s[1] == '&'));
 }
 
+static void run_text(const char *text);
+static bool program_path(const char *name, char *path, size_t size);
+
+// "$(" konumundan eşleşen ')' konumu (tırnaklar ve iç içe parantezler gözetilir); yoksa 0
+static size_t subst_end(const char *s) {
+    int depth = 0;
+    char q = 0;
+    for (size_t i = 2; s[i]; i++) {
+        char c = s[i];
+        if (q == '\'') { if (c == '\'') q = 0; continue; }
+        if (q == '"') { if (c == '\\' && s[i + 1]) i++; else if (c == '"') q = 0; continue; }
+        if (c == '\'' || c == '"') { q = c; continue; }
+        if (c == '\\' && s[i + 1]) { i++; continue; }
+        if (c == '(') depth++;
+        else if (c == ')') { if (!depth) return i; depth--; }
+    }
+    return 0;
+}
+
+// $(komut): komut bu kabukta (değişkenleri görerek), çıktısı boruya bağlı çalışır; borunun öbür ucunu
+// 'yaz' geçici dosyaya yazar (büyük çıktıda kabuk kendi borusunu beklerken kilitlenmesin).
+// Sondaki satır sonları atılır. Ayrıştırıcının tamponları iç komutta yeniden kullanıldığı için saklanır.
+// Döner: işlenen kaynak uzunluğu.
+static size_t cmd_subst(const char *s, size_t *w, char **argv, int argc) {
+    size_t end = subst_end(s);
+    if (!end) { tok_error = "kapanmamış $( )"; return 1; }
+    size_t il = end - 2;
+    char *inner = malloc(il + 1);
+    char *save_buf = malloc(*w + 1);
+    char **save_argv = malloc((size_t)(argc + 1) * sizeof *save_argv);
+    static char out[3000];
+    long on = 0;
+    if (inner && save_buf && save_argv) {
+        memcpy(inner, s + 2, il);
+        inner[il] = '\0';
+        memcpy(save_buf, tokbuf, *w);
+        memcpy(save_argv, argv, (size_t)argc * sizeof *argv);
+        static int seq;
+        char tmp[64], yp[300];
+        snprintf(tmp, sizeof tmp, "/tmp/.kabuk_%ld_%d", getpid(), seq++);
+        int p[2];
+        if (program_path("yaz", yp, sizeof yp) && pipe(p) == 0) {
+            char *ea[3] = { "yaz", tmp, NULL };
+            long ypid = spawn_io(yp, ea, 2, p[0], -1);
+            close(p[0]);
+            if (ypid > 0) {
+                int prev = set_stdout(p[1]);
+                bool was_exit = exit_requested;
+                run_text(inner);
+                exit_requested = was_exit;        // $( ) içindeki exit sadece onu bitirir
+                set_stdout(prev);
+                close(p[1]);
+                wait_pid(ypid, true);
+                on = file_read(tmp, out, sizeof out - 1);
+                if (on < 0) on = 0;
+                unlink(tmp, false);
+            } else {
+                close(p[1]);
+            }
+        }
+        memcpy(tokbuf, save_buf, *w);
+        memcpy(argv, save_argv, (size_t)argc * sizeof *argv);
+    }
+    free(inner);
+    free(save_buf);
+    free(save_argv);
+    tok_error = NULL;
+    while (on > 0 && (out[on - 1] == '\n' || out[on - 1] == '\r')) on--;
+    if (*w + (size_t)on + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return end + 1; }
+    memcpy(tokbuf + *w, out, (size_t)on);
+    *w += (size_t)on;
+    return end + 1;
+}
+
 // < 0: sözdizimi hatası (tok_error)
 static int tokenize(const char *s, char **argv) {
     int argc = 0;
@@ -421,11 +495,19 @@ static int tokenize(const char *s, char **argv) {
         while (!word_end(s)) {
             if (w + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
             size_t used, before = w;
-            if (*s == '$' && (used = expand_var(s, &w))) {
+            if (*s == '$' && ((s[1] == '(' && s[2] != '(') ? (used = cmd_subst(s, &w, argv, argc)) : (used = expand_var(s, &w)))) {
                 if (tok_error) return -1;
                 s += used;
-                // Tırnaksız açılan değer boşluklardan kelimelere bölünür (sh gibi): for x in $LISTE
-                static char piece[1024];
+                // Tırnaksız açılan değer boşluklardan kelimelere bölünür (sh gibi): for x in $LISTE.
+                // Atamanın sağ tarafı bölünmez: n=$(komut)
+                bool assign = false;
+                if (before > word_start && var_char(tokbuf[word_start], true)) {
+                    size_t k = word_start;
+                    while (k < before && var_char(tokbuf[k], false)) k++;
+                    assign = k < before && tokbuf[k] == '=';
+                }
+                if (assign) continue;
+                static char piece[4096];
                 size_t pl = w - before < sizeof piece ? w - before : sizeof piece;
                 memcpy(piece, tokbuf + before, pl);
                 w = before;
@@ -448,7 +530,7 @@ static int tokenize(const char *s, char **argv) {
                 quoted = true;
                 for (s++; *s && *s != '"'; ) {
                     if (w + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
-                    if (*s == '$' && (used = expand_var(s, &w))) {
+                    if (*s == '$' && ((s[1] == '(' && s[2] != '(') ? (used = cmd_subst(s, &w, argv, argc)) : (used = expand_var(s, &w)))) {
                         if (tok_error) return -1;
                         s += used;
                         continue;
@@ -739,7 +821,7 @@ static bool run_program(int argc, char **argv, bool background) {
     last_status = (int)code;
     if (code == 130) { printf("^C\n"); aborted = true; }
     if (code != 0 && code != 130) {
-        color(RENK_SOLUK); printf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
+        color(RENK_SOLUK); eprintf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
     }
     return true;
 }
@@ -775,6 +857,7 @@ static const char *builtins[][2] = {
     { "if",      "if [ -d /ev ]; then ...; elif ...; else ...; fi" },
     { "for",     "for x in a b $L; do ...; done; while/until koşul; do ...; done; break, continue" },
     { "test",    "[ -e/-f/-d yol ], [ -z/-n s ], [ a = b ], [ 5 -lt 7 ] (-eq -ne -le -gt -ge), ! ile değil" },
+    { "$(..)",   "komut çıktısı: n=$(ls | say), for f in $(ls /ev); do ...; done" },
     { "$((..))", "aritmetik: i=$((i + 1)), $(( (2+3)*4 % 7 )), karşılaştırma 1/0" },
     { "Betik",   "kabuk dosya.sh a b ($0 $1 $# $@, shift, exit n) ya da doğrudan: /ev/b.sh; kabuk -c 'komut'" },
     { "source",  "dosyayı bu kabukta çalıştır: source dosya (ya da . dosya)" },
@@ -1021,8 +1104,8 @@ static bool execute(int argc, char **argv) {
     if (program_path(c, path, sizeof path)) { run_program(argc, argv, background); return true; }
     if (!run_internal(argc, argv)) {
         last_status = 127;
-        color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
-        printf(" (help)\n");
+        color(RENK_KIRMIZI); eprintf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
+        eprintf(" (help)\n");
     }
     return true;
 }
@@ -1175,6 +1258,7 @@ static void run_pipeline(char **tok, int ntok) {
     }
     // 2> dosya: hata çıktısını bir 'yaz' sürecine boru ile ver; aşamalar kabuğun stderr'ini devralır
     int ep[2] = { -1, -1 };
+    int prev_err = -100;              // geri yüklenecek hata çıktısı (betik kendi 2> altında olabilir)
     long err_pid = -1;
     if (err_file) {
         char yp[300];
@@ -1183,9 +1267,9 @@ static void run_pipeline(char **tok, int ntok) {
         err_pid = spawn_io(yp, ea, err_app ? 3 : 2, ep[0], -1);
         close(ep[0]);
         if (err_pid < 0) { close(ep[1]); error("yaz", err_file, err_pid); return; }
-        set_stderr(ep[1]);
+        prev_err = set_stderr(ep[1]);
     } else if (err_to_out) {
-        set_stderr(-2);
+        prev_err = set_stderr(-2);
     }
 
     long pids[MAX_STAGES + 1];
@@ -1209,17 +1293,16 @@ static void run_pipeline(char **tok, int ntok) {
     }
     if (internal0) {
         int out = n > 1 ? pipes[0][1] : -1;
-        set_stdout(out);
+        int prev_out = out >= 0 ? set_stdout(out) : -100;
         if (!run_internal(stage_argc[0], stage_argv[0])) {
-            set_stdout(-1);
             last_status = 127;
-            color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
+            color(RENK_KIRMIZI); eprintf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
         }
         codes[0] = last_status;
-        set_stdout(-1);
+        if (prev_out != -100) set_stdout(prev_out);
         if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
     }
-    set_stderr(-1);
+    if (prev_err != -100) set_stderr(prev_err);
     if (ep[1] >= 0) close(ep[1]);     // hata borusunun kabuktaki ucu: aşamalar bitince 'yaz' EOF görür
 
     // Hepsini bekle; Ctrl+C hepsini durdurur
@@ -1246,7 +1329,7 @@ static void run_pipeline(char **tok, int ntok) {
     last_status = interrupted ? 130 : last;
     if (interrupted) aborted = true;
     if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
-        color(RENK_SOLUK); printf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
+        color(RENK_SOLUK); eprintf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
     }
 }
 
@@ -1319,6 +1402,7 @@ static bool run_line(const char *text) {
             if (q == '"') { if (*e == '\\' && e[1]) e++; else if (*e == '"') q = 0; continue; }
             if (*e == '\'' || *e == '"') { q = *e; continue; }
             if (*e == '\\' && e[1]) { e++; continue; }
+            if (*e == '$' && e[1] == '(') { size_t x = subst_end(e); if (x) { e += x; continue; } }
             if (*e == ';') { kind = LIST_SEQ; skip = 1; break; }
             if (e[0] == '&' && e[1] == '&') { kind = LIST_AND; skip = 2; break; }
             if (e[0] == '|' && e[1] == '|') { kind = LIST_OR; skip = 2; break; }
@@ -1402,6 +1486,10 @@ static bool st_split(const char *t, struct stmts *st) {
         if (q == '"') { if (c == '\\' && p[1]) p++; else if (c == '"') q = 0; continue; }
         if (c == '\'' || c == '"') { q = c; continue; }
         if (c == '\\' && p[1]) { p++; continue; }
+        if (c == '$' && p[1] == '(') {                 // $( ... ) içi bölünmez
+            size_t e = subst_end(p);
+            if (e) { p += e; continue; }
+        }
         if (c == '#' && (p == t || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n' || p[-1] == ';')) {
             st_add(st, start, (size_t)(p - start));
             while (p[1] && p[1] != '\n') p++;

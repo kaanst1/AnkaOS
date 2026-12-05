@@ -54,6 +54,8 @@ sadece o komuta verir; `ortam` programı listeler.
 **Betikler:** `if/elif/else/fi`, `for x in …`, `while`/`until … do … done`, `break`/`continue`, `[ … ]`/`test`,
 `$((i + 1))`; `kabuk betik.sh a b` ya da doğrudan `/ev/betik.sh` (ELF olmayan dosya kabukla çalışır), `$0 $1 $# $@`,
 `shift`, `exit n`, `source dosya`, `kabuk -c 'komut'`. Tırnaksız değişkenler boşluktan kelimelere bölünür.
+**Komut yerine koyma:** `n=$(cat x | say)`, `for f in $(ls); do …`, `"$(komut)"` (iç içe olabilir; komut kabuk
+değişkenlerini görür, sondaki satır sonları atılır).
 
 **FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
 `brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
@@ -269,6 +271,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
+- [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır
 - [x] Kabuk betikleri: if/for/while/until, test, `$(( ))`, argümanlar, source, `kabuk -c`
 - [x] Ortam değişkenleri: kernel'de görev başına (`getenv`/`setenv`), `export`, `A=1 program`, `ortam`
 - [x] Kabukta değişkenler (`$A`, `$?`, `~`), `;` `&&` `||` zincirleri, `/ev/.kabukrc`
