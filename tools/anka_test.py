@@ -436,7 +436,7 @@ def kabuk(t):
 
 @test
 def degisken(t):
-    """Kabuk değişkenleri: $A ${A} $? ~), ; && || zincirleri, /ev/.kabukrc (yeniden açılışta)."""
+    """Kabuk değişkenleri: $A ${A} $? ~, ; && || zincirleri, /ev/.kabukrc (yeniden açılışta)."""
     disk = blank_disk(t.path("disk.img"), 64)
     vm = t.vm(ahci=disk)
     vm.boot()
