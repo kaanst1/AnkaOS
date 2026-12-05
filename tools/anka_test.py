@@ -546,6 +546,65 @@ def betik(t):
 
 
 @test
+def zamanla(t):
+    """Zamanlayıcı: cron ifadeleri, ekle/sil, @her, dakika tetiklemesi, @acilis ve açılışta servis."""
+    disk = blank_disk(t.path("disk.img"), 64)
+    vm = t.vm(ahci=disk)
+    vm.boot()
+    def out(cmd):
+        return "\n".join(l for l in vm.run(cmd).strip().split("\n") if not re.match(r"\[.* çıkış kodu \d+\]$", l))
+    # Sonraki zamanlar (gün adları Python'un takvimiyle doğrulandı)
+    cases = {
+        '"30 14 * * *" 2026-12-05 10:00': "05.12.2026 Ct 14:30\n06.12.2026 Pz 14:30\n07.12.2026 Pt 14:30",
+        '"0 12 * * 0" 2026-12-05 10:00': "06.12.2026 Pz 12:00\n13.12.2026 Pz 12:00\n20.12.2026 Pz 12:00",
+        '"0 0 29 2 *" 2026-12-05 10:00': "29.02.2028 Sa 00:00\n29.02.2032 Pz 00:00\n29.02.2036 Cu 00:00",
+        '"*/15 9-17 * * 1-5" 2026-12-05 17:50': "07.12.2026 Pt 09:00\n07.12.2026 Pt 09:15\n07.12.2026 Pt 09:30",
+        '"0 9 13 * 5" 2026-12-05 10:00': "11.12.2026 Cu 09:00\n13.12.2026 Pz 09:00\n18.12.2026 Cu 09:00",
+        '"5,35 0-23/12 1 1 7" 2026-12-31 23:59': "01.01.2027 Cu 00:05\n01.01.2027 Cu 00:35\n01.01.2027 Cu 12:05",
+    }
+    for args, want in cases.items():
+        got = out("zamanla sonraki " + args)
+        expect(got == want, f"zamanla sonraki {args}:\n{got}\nbeklenen:\n{want}")
+    expect_in("0-59 aralığında", vm.run('zamanla sonraki "61 * * * *"'))
+    expect_in("geçersiz ay alanı: echo", vm.run('zamanla ekle "1 2 3" echo x'))
+    expect_in("5 zaman alanı", vm.run('zamanla sonraki "1 2"'))
+    expect_in("komut eksik", vm.run('zamanla ekle "1 2 3 4 5"'))
+    expect_in("sn, dk, sa ya da gun", vm.run("zamanla ekle @her 5yıl echo x"))
+    expect_in("Servis çalışıyor", vm.run("zamanla"))
+    # Ekle / liste / sil
+    vm.run('zamanla ekle "0 3 * * *" echo gece')
+    vm.run("zamanla ekle @her 2sn echo tik")
+    vm.run("zamanla ekle @her 2sn echo a b c '|' say")
+    vm.run("zamanla ekle @her 2sn cat /yok")
+    lst = vm.run("zamanla")
+    expect("0 3 * * * echo gece" in lst and "sonraki:" in lst and "her 2 saniyede" in lst, f"liste:\n{lst}")
+    time.sleep(8)                                   # servis saniyede bir bakar: 2 sn aralık ~3 sn'de bir
+    log = vm.run("zamanla gunluk 100")
+    expect(log.count("] echo tik") >= 2 and log.count("\ntik") >= 2, f"@her çalışmadı:\n{log}")
+    expect_in("1 satır, 3 kelime", log)            # komut kabukla çalışır (boru)
+    expect_in("cat: /yok", log)                     # hata çıktısı da günlüğe
+    for _ in range(4):
+        vm.run("zamanla sil 2")
+    expect("tik" not in vm.run("zamanla"), "sil")
+    # Gerçek dakika tetiklemesi
+    vm.run('zamanla ekle "* * * * *" echo dakika $((6*7))')
+    deadline = time.time() + 75
+    while "\ndakika 42" not in vm.run("zamanla gunluk 100"):
+        expect(time.time() < deadline, "dakika görevi 75 sn içinde çalışmadı")
+        time.sleep(5)
+    # @acilis: yeniden açılışta servis kendiliğinden başlar
+    vm.run("zamanla sil 2")
+    vm.run("zamanla ekle @acilis echo açıldı $EV")
+    vm.run("sync")
+    vm.stop()
+    vm = t.vm(ahci=disk, name="vm2")
+    vm.boot()
+    time.sleep(2)
+    expect_in("açıldı /ev", vm.run("zamanla gunluk"))
+    expect_in("0 3 * * * echo gece", vm.run("zamanla"))
+
+
+@test
 def kalicilik(t):
     """Kalıcılık (AHCI/SATA): yazılan dosya elektrik kesintisinden (sync sonrası) sonra yerinde."""
     disk = blank_disk(t.path("disk.img"), 64)

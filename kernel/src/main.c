@@ -174,6 +174,15 @@ static void storage_init(void) {
 // Kabuk kapanırsa ya da çökerse yeniden başlatılır. Hiç başlatılamazsa ya da art arda hızla
 // çökerse yedek olarak kernel'in kendi shell'i çalışır.
 static void run_user_shell(void) {
+    // Zamanlanmış görev servisi (/bin/zamanla -d): bir kez başlatılır, görev yoksa bekler
+    static struct proc_status zst;
+    struct vnode *zv;
+    if (vfs_resolve(vfs_root(), "/bin/zamanla", &zv) == VFS_OK) {
+        const char *zerr = NULL;
+        char *zargv[] = { "zamanla", "-d" };
+        if (!process_spawn("/bin/zamanla", 2, zargv, vfs_root(), &zst, &zerr, NULL, -1, -1))
+            klog_warn("zamanla servisi başlatılamadı (%s)", zerr);
+    }
     int quick_failures = 0;
     for (bool first = true; ; first = false) {
         struct proc_status st = { 0 };
