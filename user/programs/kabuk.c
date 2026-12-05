@@ -23,7 +23,10 @@ static int job_serial;
 
 static void color(uint32_t c) { set_color(c); }
 
+static int last_status;             // son komutun çıkış kodu ($?); && ve || buna bakar
+
 static void error(const char *cmd, const char *what, long err) {
+    last_status = 1;
     color(RENK_KIRMIZI);
     eprintf("%s: %s: %s\n", cmd, what, strerror(err));     // standart hata: 2> ile yönlendirilebilir
     color(RENK_NORMAL);
@@ -191,15 +194,90 @@ static void add_history(void) {
 // Tırnak dışındaki | > >> 2> 2>> 2>&1 ve en sondaki & işleç olur (sabit işaretçiler: tırnaklı ">" metindir).
 static char op_pipe[] = "|", op_out[] = ">", op_app[] = ">>", op_bg[] = "&";
 static char op_err[] = "2>", op_err_app[] = "2>>", op_err_out[] = "2>&1";
-static char tokbuf[LINE_MAX * 2 + MAX_ARGS * 4];
+static char tokbuf[4096];
 static const char *tok_error;
+
+// ---- kabuk değişkenleri: AD=değer, $AD, ${AD}, $? (son çıkış kodu), $$ (kabuğun görev no'su), ~ -> $EV
+#define MAX_VARS 48
+static struct { char name[32]; char *value; } vars[MAX_VARS];
+static int nvars;
+
+static bool var_char(char c, bool first) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (!first && c >= '0' && c <= '9');
+}
+
+static const char *var_get(const char *name) {
+    for (int i = 0; i < nvars; i++) if (!strcmp(vars[i].name, name)) return vars[i].value;
+    return NULL;
+}
+
+static bool var_set(const char *name, const char *value) {
+    if (strlen(name) >= sizeof vars[0].name) return false;
+    char *v = malloc(strlen(value) + 1);
+    if (!v) return false;
+    strcpy(v, value);
+    for (int i = 0; i < nvars; i++)
+        if (!strcmp(vars[i].name, name)) { free(vars[i].value); vars[i].value = v; return true; }
+    if (nvars == MAX_VARS) { free(v); return false; }
+    strcpy(vars[nvars].name, name);
+    vars[nvars++].value = v;
+    return true;
+}
+
+static void var_unset(const char *name) {
+    for (int i = 0; i < nvars; i++)
+        if (!strcmp(vars[i].name, name)) { free(vars[i].value); vars[i] = vars[--nvars]; return; }
+}
+
+// "AD=değer" mi? (ad geçerli bir değişken adı olmalı)
+static bool is_assignment(const char *t) {
+    if (!var_char(*t, true)) return false;
+    while (var_char(*t, false)) t++;
+    return *t == '=';
+}
+
+// s '$' konumunda: değişkeni açıp tokbuf'a yazar; işlenen kaynak uzunluğunu döner (0: '$' düz metin)
+static size_t expand_var(const char *s, size_t *w) {
+    char name[32], num[24];
+    const char *val = NULL;
+    size_t used;
+    if (s[1] == '?') { snprintf(num, sizeof num, "%d", last_status); val = num; used = 2; }
+    else if (s[1] == '$') { snprintf(num, sizeof num, "%ld", getpid()); val = num; used = 2; }
+    else if (s[1] == '{') {
+        size_t n = 0;
+        while (var_char(s[2 + n], n == 0) && n < sizeof name - 1) { name[n] = s[2 + n]; n++; }
+        if (!n || s[2 + n] != '}') return 0;
+        name[n] = '\0';
+        used = n + 3;
+    } else if (var_char(s[1], true)) {
+        size_t n = 0;
+        while (var_char(s[1 + n], n == 0) && n < sizeof name - 1) { name[n] = s[1 + n]; n++; }
+        name[n] = '\0';
+        used = n + 1;
+    } else {
+        return 0;
+    }
+    if (!val) {
+        static char cwd[256];
+        if (!strcmp(name, "PWD")) { getcwd(cwd, sizeof cwd); val = cwd; }
+        else val = var_get(name);
+    }
+    if (val) {
+        size_t l = strlen(val);
+        if (*w + l + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return used; }
+        memcpy(tokbuf + *w, val, l);
+        *w += l;
+    }
+    return used;
+}
 
 static bool is_op(const char *t) {
     return t == op_pipe || t == op_out || t == op_app || t == op_bg || t == op_err || t == op_err_app || t == op_err_out;
 }
 
 static bool word_end(const char *s) {
-    return !*s || *s == ' ' || *s == '\t' || *s == '|' || *s == '>' || (*s == '&' && (s[1] == ' ' || !s[1]));
+    return !*s || *s == ' ' || *s == '\t' || *s == '|' || *s == '>' || *s == ';' ||
+           (*s == '&' && (s[1] == ' ' || !s[1] || s[1] == '&'));
 }
 
 // < 0: sözdizimi hatası (tok_error)
@@ -221,26 +299,52 @@ static int tokenize(const char *s, char **argv) {
         }
         if (*s == '&' && (s[1] == ' ' || !s[1])) { argv[argc++] = op_bg; s++; continue; }
         argv[argc++] = tokbuf + w;
+        size_t word_start = w;
+        bool quoted = false;
+        // ~ ya da ~/... : ev dizini
+        if (*s == '~' && (word_end(s + 1) || s[1] == '/')) {
+            const char *ev = var_get("EV");
+            if (!ev) ev = "/ev";
+            size_t l = strlen(ev);
+            if (w + l + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
+            memcpy(tokbuf + w, ev, l);
+            w += l;
+            s++;
+        }
         while (!word_end(s)) {
-            if (w + 4 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
-            if (*s == '\'') {
+            if (w + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
+            size_t used;
+            if (*s == '$' && (used = expand_var(s, &w))) {
+                if (tok_error) return -1;
+                s += used;
+            } else if (*s == '\'') {
+                quoted = true;
                 for (s++; *s && *s != '\''; ) tokbuf[w++] = *s++;
                 if (!*s) { tok_error = "kapanmamış tek tırnak (')"; return -1; }
                 s++;
             } else if (*s == '"') {
+                quoted = true;
                 for (s++; *s && *s != '"'; ) {
-                    if (*s == '\\' && (s[1] == '"' || s[1] == '\\')) s++;
+                    if (w + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
+                    if (*s == '$' && (used = expand_var(s, &w))) {
+                        if (tok_error) return -1;
+                        s += used;
+                        continue;
+                    }
+                    if (*s == '\\' && (s[1] == '"' || s[1] == '\\' || s[1] == '$')) s++;
                     tokbuf[w++] = *s++;
                 }
                 if (!*s) { tok_error = "kapanmamış çift tırnak (\")"; return -1; }
                 s++;
             } else if (*s == '\\' && s[1]) {
+                quoted = true;
                 tokbuf[w++] = s[1];
                 s += 2;
             } else {
                 tokbuf[w++] = *s++;
             }
         }
+        if (w == word_start && !quoted) { argc--; continue; }   // boş açılan $YOK kelime olmaz
         tokbuf[w++] = '\0';
     }
     return argc;
@@ -439,7 +543,8 @@ static bool run_program(int argc, char **argv, bool background) {
     if (!program_path(argv[0], path, sizeof path)) return false;
 
     long pid = spawn(path, argv, argc);
-    if (pid < 0) { error(argv[0], "başlatılamadı", pid); return true; }
+    if (pid < 0) { error(argv[0], "başlatılamadı", pid); last_status = 126; return true; }
+    last_status = 0;
     if (background) {
         int slot = -1;
         for (int i = 0; i < MAX_JOBS; i++) if (!jobs[i].used) { slot = i; break; }
@@ -450,6 +555,7 @@ static bool run_program(int argc, char **argv, bool background) {
         return true;
     }
     long code = wait_pid(pid, true);
+    last_status = (int)code;
     if (code == 130) printf("^C\n");
     if (code != 0) {
         color(RENK_SOLUK); printf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
@@ -479,6 +585,11 @@ static const char *builtins[][2] = {
     { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
     { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },
     { "Oklar",   "← → Home End ile satırda gezin; Del sil, Ctrl+U/K başa/sona kadar sil, ↑ ↓ geçmiş" },
+    { "; && ||", "zincir: a ; b (sırayla), a && b (a başarılıysa), a || b (a başarısızsa)" },
+    { "AD=değer", "değişken: A=5; echo $A ${A}; $? son çıkış kodu, ~ = $EV; set, unset AD" },
+    { "set",     "değişkenleri listele" },
+    { "unset",   "değişkeni sil: unset AD" },
+    { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -624,7 +735,8 @@ static void complete(void) {
     for (const char *s = line; *s; ) {
         if (!in_word) {
             if (*s == ' ' || *s == '\t') { s++; continue; }
-            if (*s == '|') { words = 0; redir_next = false; s++; continue; }
+            if (*s == '|' || *s == ';') { words = 0; redir_next = false; s++; continue; }
+            if (s[0] == '&' && s[1] == '&') { words = 0; redir_next = false; s += 2; continue; }
             if (*s == '>') { redir_next = true; s += s[1] == '>' ? 2 : 1; continue; }
             if (s[0] == '2' && s[1] == '>') {
                 if (s[2] == '&' && s[3] == '1') s += 4;
@@ -716,6 +828,7 @@ static bool execute(int argc, char **argv) {
     char path[300];
     if (program_path(c, path, sizeof path)) { run_program(argc, argv, background); return true; }
     if (!run_internal(argc, argv)) {
+        last_status = 127;
         color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
         printf(" (help)\n");
     }
@@ -724,7 +837,20 @@ static bool execute(int argc, char **argv) {
 
 static bool run_internal(int argc, char **argv) {
     const char *c = argv[0];
+    last_status = 0;
     if (!strcmp(c, "help")) cmd_help();
+    else if (!strcmp(c, "set")) {
+        for (int i = 0; i < nvars; i++) printf("%s=%s\n", vars[i].name, vars[i].value);
+    }
+    else if (!strcmp(c, "unset")) for (int i = 1; i < argc; i++) var_unset(argv[i]);
+    else if (!strcmp(c, "export")) {        // programlara ortam aktarılmıyor; atamayla aynı
+        for (int i = 1; i < argc; i++) {
+            if (!is_assignment(argv[i])) { eprintf("Kullanım: export AD=değer\n"); last_status = 2; continue; }
+            char *eq = strchr(argv[i], '=');
+            *eq = '\0';
+            if (!var_set(argv[i], eq + 1)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; }
+        }
+    }
     else if (!strcmp(c, "ls")) cmd_ls(argc, argv);
     else if (!strcmp(c, "cd")) {
         const char *p = argc > 1 ? argv[1] : "/";
@@ -755,7 +881,11 @@ static bool run_internal(int argc, char **argv) {
     }
     else if (!strcmp(c, "jobs")) cmd_jobs();
     else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
-    else if (kcmd(argv, argc) == E_KOMUT_YOK) return false;
+    else {
+        long r = kcmd(argv, argc);
+        if (r == E_KOMUT_YOK) return false;
+        if (r < 0) last_status = 1;
+    }
     return true;
 }
 
@@ -767,6 +897,7 @@ static bool run_internal(int argc, char **argv) {
 
 static void run_pipeline(char **tok, int ntok) {
     ctrl_c_pressed();                 // istemde basılmış eski Ctrl+C bu komutları kesmesin
+    last_status = 2;                  // sözdizimi hatasıyla erken dönülürse
     char **stage_argv[MAX_STAGES + 1];
     int stage_argc[MAX_STAGES + 1], n = 0;
     char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
@@ -840,6 +971,7 @@ static void run_pipeline(char **tok, int ntok) {
     }
 
     long pids[MAX_STAGES + 1];
+    int codes[MAX_STAGES + 1] = { 0 };
     int alive = 0;
     for (int i = internal0 ? 1 : 0; i < n; i++) {
         int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
@@ -861,8 +993,10 @@ static void run_pipeline(char **tok, int ntok) {
         set_stdout(out);
         if (!run_internal(stage_argc[0], stage_argv[0])) {
             set_stdout(-1);
+            last_status = 127;
             color(RENK_KIRMIZI); printf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
         }
+        codes[0] = last_status;
         set_stdout(-1);
         if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
     }
@@ -871,7 +1005,6 @@ static void run_pipeline(char **tok, int ntok) {
 
     // Hepsini bekle; Ctrl+C hepsini durdurur
     bool interrupted = false;
-    int codes[MAX_STAGES + 1] = { 0 };
     bool done[MAX_STAGES + 1] = { false };
     while (alive > 0) {
         if (!interrupted && ctrl_c_pressed()) {
@@ -891,32 +1024,117 @@ static void run_pipeline(char **tok, int ntok) {
     if (err_pid > 0) wait_pid(err_pid, true);    // hata dosyası tamamen yazılsın
     if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
     int last = codes[n - 1];
-    if (last != 0 && last != 141 && !interrupted) {
+    last_status = interrupted ? 130 : last;
+    if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
         color(RENK_SOLUK); printf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
+    }
+}
+
+// ---- komut listeleri: a ; b, a && b, a || b ----------------------------------------
+// Satır önce (tırnakları gözeterek) bu işleçlerden bölünür; her parça çalıştırılmadan hemen önce
+// ayrıştırılır ki önceki parçadaki atama ($A) ya da çıkış kodu ($?) görülsün.
+enum { LIST_SEQ, LIST_AND, LIST_OR };
+
+// Bir parçayı çalıştırır; false: kabuktan çık
+static bool run_segment(const char *seg) {
+    static char *tokv[MAX_ARGS * 4];
+    char **argv = tokv;
+    int argc = tokenize(seg, argv);
+    if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); last_status = 2; return true; }
+    // Baştaki AD=değer kelimeleri atamadır
+    int first = 0;
+    while (first < argc && !is_op(argv[first]) && is_assignment(argv[first])) {
+        char *eq = strchr(argv[first], '=');
+        *eq = '\0';
+        if (!var_set(argv[first], eq + 1)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; return true; }
+        first++;
+    }
+    if (first) last_status = 0;
+    argv += first;
+    argc -= first;
+    if (argc == 0) return true;
+    bool piped = false;
+    for (int i = 0; i < argc; i++) if (is_op(argv[i]) && !(argv[i] == op_bg && i == argc - 1)) piped = true;
+    if (piped) { run_pipeline(argv, argc); return true; }
+    if (argc > MAX_ARGS) argc = MAX_ARGS;
+    return execute(argc, argv);
+}
+
+// false: kabuktan çık
+static bool run_line(const char *text) {
+    static char seg[LINE_MAX + 1];
+    int next_kind = LIST_SEQ;
+    const char *s = text;
+    while (*s) {
+        // Parçanın sonunu bul (tırnak ve kaçışların içindeki işleçler sayılmaz)
+        const char *e = s;
+        char q = 0;
+        int kind = -1;
+        size_t skip = 0;
+        for (; *e; e++) {
+            if (q == '\'') { if (*e == '\'') q = 0; continue; }
+            if (q == '"') { if (*e == '\\' && e[1]) e++; else if (*e == '"') q = 0; continue; }
+            if (*e == '\'' || *e == '"') { q = *e; continue; }
+            if (*e == '\\' && e[1]) { e++; continue; }
+            if (*e == ';') { kind = LIST_SEQ; skip = 1; break; }
+            if (e[0] == '&' && e[1] == '&') { kind = LIST_AND; skip = 2; break; }
+            if (e[0] == '|' && e[1] == '|') { kind = LIST_OR; skip = 2; break; }
+        }
+        size_t n = (size_t)(e - s);
+        memcpy(seg, s, n);
+        seg[n] = '\0';
+        bool blank = true;
+        for (size_t i = 0; i < n; i++) if (seg[i] != ' ' && seg[i] != '\t') blank = false;
+        if (blank && kind >= 0) {
+            color(RENK_KIRMIZI); eprintf("kabuk: '%s' öncesinde komut yok\n", kind == LIST_SEQ ? ";" : kind == LIST_AND ? "&&" : "||");
+            color(RENK_NORMAL);
+            last_status = 2;
+            return true;
+        }
+        bool run = next_kind == LIST_SEQ || (next_kind == LIST_AND && last_status == 0) || (next_kind == LIST_OR && last_status != 0);
+        if (run && !blank && !run_segment(seg)) return false;
+        if (kind < 0) break;
+        next_kind = kind;
+        s = e + skip;
+    }
+    return true;
+}
+
+// Açılışta /ev/.kabukrc satırlarını çalıştırır (değişkenler, cd ...); # ile başlayan satırlar yorum
+static void run_rc(void) {
+    static char buf[4096];
+    long n = file_read("/ev/.kabukrc", buf, sizeof buf - 1);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    for (char *l = buf; *l; ) {
+        char *e = strchr(l, '\n');
+        char *next = e ? e + 1 : l + strlen(l);
+        if (e) *e = '\0';
+        if (e > l && e[-1] == '\r') e[-1] = '\0';
+        char *t = l;
+        while (*t == ' ' || *t == '\t') t++;
+        if (*t && *t != '#') run_line(t);
+        l = next;
     }
 }
 
 int main(void) {
     anka_ignore_epipe = true;   // borunun okuyanı kapansa da kabuk çalışmaya devam etmeli
+    var_set("EV", "/ev");
     color(RENK_TURUNCU); printf("kabuk");
     color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
     printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);
     printf(", Mark ile konuşmak için "); color(RENK_MAVI); printf("mark"); color(RENK_NORMAL); printf(" yaz.\n\n");
+    run_rc();
 
     for (;;) {
         check_jobs();
         prompt();
-        if (!read_line()) continue;
+        if (!read_line()) { last_status = 130; continue; }
         add_history();
-        char *argv[MAX_ARGS * 4];
-        int argc = tokenize(line, argv);
-        if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); continue; }
-        if (argc == 0) continue;
-        bool piped = false;
-        for (int i = 0; i < argc; i++) if (is_op(argv[i]) && !(argv[i] == op_bg && i == argc - 1)) piped = true;
-        if (piped) { run_pipeline(argv, argc); continue; }
-        if (argc > MAX_ARGS) argc = MAX_ARGS;
-        if (!execute(argc, argv)) break;
+        static char copy[LINE_MAX + 1];
+        memcpy(copy, line, line_len + 1);       // line, çalışan komut sırasında değişmesin
+        if (!run_line(copy)) break;
     }
     printf("Güle güle!\n");
     return 0;

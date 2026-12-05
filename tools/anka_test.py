@@ -435,6 +435,51 @@ def kabuk(t):
 
 
 @test
+def degisken(t):
+    """Kabuk değişkenleri: $A ${A} $? ~), ; && || zincirleri, /ev/.kabukrc (yeniden açılışta)."""
+    disk = blank_disk(t.path("disk.img"), 64)
+    vm = t.vm(ahci=disk)
+    vm.boot()
+    def out(cmd):
+        return vm.run(cmd).strip()
+    expect(out("A=elma; echo $A ${A}lar") == "elma elmalar", "atama ve açma")
+    expect(out("echo \"$A suyu\" '$A'") == "elma suyu $A", "tırnak içinde açma / tek tırnakta değil")
+    expect(out("echo \\$A") == "$A", "kaçışlı $")
+    expect(out("echo x$YOKx-$YOK-") == "x--", "tanımsız değişken boş")
+    expect(out("echo $5 $ a") == "$5 $ a", "değişken olmayan $ düz kalır")
+    out("A='iki kelime'")
+    expect(out("echo [$A]") == "[iki kelime]", "boşluklu değer bölünmez")
+    expect(out("echo ~ ~/x") == "/ev /ev/x", "~ ev dizini")
+    out("cat /yok")
+    expect(out("echo $?") == "1", "$? hata sonrası 1")
+    expect(out("echo $?") == "0", "$? başarı sonrası 0")
+    out("olmayankomut")
+    expect(out("echo $?") == "127", "$? bilinmeyen komut 127")
+    expect(out("echo bir; echo iki") == "bir\niki", "; sırayla")
+    expect(out("cat /yok 2> /tmp/e && echo EVET") == "", "&& başarısızsa atlar")
+    expect(out("cat /yok 2> /tmp/e || echo HAYIR") == "HAYIR", "|| başarısızsa çalışır")
+    expect(out("echo a && echo b || echo c") == "a\nb", "&& || zinciri")
+    expect(out("cat /yok 2> /tmp/e && echo x || echo y") == "y", "&& atlanınca || çalışır")
+    expect(out("echo 'a;b' \"c && d\" e\\;f") == "a;b c && d e;f", "tırnaklı işleçler metin")
+    expect(out("B=1 C=2; echo $B$C") == "12", "çoklu atama")
+    expect_in("B=1", vm.run("set"))
+    out("unset B")
+    expect(out("echo [$B]") == "[]", "unset")
+    expect_in("komut yok", vm.run("; echo x"))
+    expect(vm.run("echo $A | say; echo $A $A | say").count("1 satır") == 2, "boru + zincir")
+    # .kabukrc: açılışta çalışır
+    vm.run("echo 'SELAM=merhaba' > /ev/.kabukrc")
+    vm.run("echo '# yorum' >> /ev/.kabukrc")
+    vm.run("echo 'cd /belgeler' >> /ev/.kabukrc")
+    vm.run("sync")
+    vm.stop()
+    vm = t.vm(ahci=disk, name="vm2")
+    vm.boot()
+    expect(out("echo $SELAM") == "merhaba", ".kabukrc değişkeni")
+    expect(out("pwd") == "/belgeler", ".kabukrc cd")
+
+
+@test
 def kalicilik(t):
     """Kalıcılık (AHCI/SATA): yazılan dosya elektrik kesintisinden (sync sonrası) sonra yerinde."""
     disk = blank_disk(t.path("disk.img"), 64)
