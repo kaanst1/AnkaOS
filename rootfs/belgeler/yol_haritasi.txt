@@ -34,4 +34,5 @@ AnkaOS yol haritası
 [x] Kabukta satır düzenleme (oklar, Home/End, Delete)
 [x] Kabukta değişkenler, ; && || ve .kabukrc
 [x] Ortam değişkenleri (export, getenv)
+[x] Kabuk betikleri (if, for, while, test, $(( )))
 [ ] TLS 1.3 (BearSSL desteklemiyor; kütüphane değişimi gerekir)

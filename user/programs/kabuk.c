@@ -24,6 +24,10 @@ static int job_serial;
 static void color(uint32_t c) { set_color(c); }
 
 static int last_status;             // son komutun çıkış kodu ($?); && ve || buna bakar
+static bool exit_requested;         // exit komutu: betik/kabuk biter
+static bool aborted;                // Ctrl+C ile kesildi: döngü ve betik durur
+static char **posv;                 // konumsal argümanlar: $0 $1 ... (betik ya da -c)
+static int posc;
 
 static void error(const char *cmd, const char *what, long err) {
     last_status = 1;
@@ -244,12 +248,107 @@ static bool is_assignment(const char *t) {
     return *t == '=';
 }
 
+// ---- $(( )) aritmetiği: tamsayı; + - * / % ( ), karşılaştırma (< <= > >= == !=, 1/0), değişken adları
+static const char *ap;
+static bool aerr;
+static long a_cmp(void);
+static void a_ws(void) { while (*ap == ' ' || *ap == '\t') ap++; }
+static long a_prim(void) {
+    a_ws();
+    if (*ap == '(') { ap++; long v = a_cmp(); a_ws(); if (*ap == ')') ap++; else aerr = true; return v; }
+    if (*ap == '-') { ap++; return -a_prim(); }
+    if (*ap == '+') { ap++; return a_prim(); }
+    if (*ap == '!') { ap++; return !a_prim(); }
+    if (*ap >= '0' && *ap <= '9') { long v = 0; while (*ap >= '0' && *ap <= '9') v = v * 10 + (*ap++ - '0'); return v; }
+    if (*ap == '$') ap++;
+    if (var_char(*ap, true)) {
+        char name[32];
+        size_t n = 0;
+        while (var_char(*ap, n == 0)) { if (n < sizeof name - 1) name[n++] = *ap; ap++; }
+        name[n] = '\0';
+        const char *v = var_get(name);
+        return v ? atoi(v) : 0;
+    }
+    aerr = true;
+    return 0;
+}
+static long a_mul(void) {
+    long v = a_prim();
+    for (;;) {
+        a_ws();
+        char op = *ap;
+        if (op != '*' && op != '/' && op != '%') return v;
+        ap++;
+        long r = a_prim();
+        if (op == '*') v *= r;
+        else if (r == 0) { aerr = true; return 0; }
+        else v = op == '/' ? v / r : v % r;
+    }
+}
+static long a_add(void) {
+    long v = a_mul();
+    for (;;) {
+        a_ws();
+        if (*ap == '+') { ap++; v += a_mul(); }
+        else if (*ap == '-') { ap++; v -= a_mul(); }
+        else return v;
+    }
+}
+static long a_cmp(void) {
+    long v = a_add();
+    for (;;) {
+        a_ws();
+        if (ap[0] == '<' && ap[1] == '=') { ap += 2; v = v <= a_add(); }
+        else if (ap[0] == '>' && ap[1] == '=') { ap += 2; v = v >= a_add(); }
+        else if (ap[0] == '=' && ap[1] == '=') { ap += 2; v = v == a_add(); }
+        else if (ap[0] == '!' && ap[1] == '=') { ap += 2; v = v != a_add(); }
+        else if (*ap == '<') { ap++; v = v < a_add(); }
+        else if (*ap == '>') { ap++; v = v > a_add(); }
+        else return v;
+    }
+}
+static bool arith(const char *e, long *out) {
+    ap = e;
+    aerr = false;
+    *out = a_cmp();
+    a_ws();
+    return !aerr && !*ap;
+}
+
 // s '$' konumunda: değişkeni açıp tokbuf'a yazar; işlenen kaynak uzunluğunu döner (0: '$' düz metin)
 static size_t expand_var(const char *s, size_t *w) {
     char name[32], num[24];
     const char *val = NULL;
     size_t used;
-    if (s[1] == '?') { snprintf(num, sizeof num, "%d", last_status); val = num; used = 2; }
+    static char joined[1024];
+    if (s[1] == '(' && s[2] == '(') {                // $(( aritmetik ))
+        int depth = 0;
+        size_t i = 3;
+        for (; s[i]; i++) {
+            if (s[i] == '(') depth++;
+            else if (s[i] == ')') { if (depth == 0 && s[i + 1] == ')') break; depth--; }
+        }
+        if (!s[i]) { tok_error = "kapanmamış $(( ))"; return 1; }
+        static char expr[256];
+        size_t el = i - 3 < sizeof expr - 1 ? i - 3 : sizeof expr - 1;
+        memcpy(expr, s + 3, el);
+        expr[el] = '\0';
+        long v;
+        if (!arith(expr, &v)) { tok_error = "aritmetik hatası ($(( )) içinde)"; return 1; }
+        snprintf(num, sizeof num, "%ld", v);
+        val = num;
+        used = i + 2;
+    }
+    else if (s[1] >= '0' && s[1] <= '9') { val = s[1] - '0' < posc ? posv[s[1] - '0'] : ""; used = 2; }
+    else if (s[1] == '#') { snprintf(num, sizeof num, "%d", posc > 0 ? posc - 1 : 0); val = num; used = 2; }
+    else if (s[1] == '@' || s[1] == '*') {
+        size_t n = 0;
+        joined[0] = '\0';
+        for (int i = 1; i < posc; i++) n += (size_t)snprintf(joined + n, n < sizeof joined ? sizeof joined - n : 0, "%s%s", i > 1 ? " " : "", posv[i]);
+        val = joined;
+        used = 2;
+    }
+    else if (s[1] == '?') { snprintf(num, sizeof num, "%d", last_status); val = num; used = 2; }
     else if (s[1] == '$') { snprintf(num, sizeof num, "%ld", getpid()); val = num; used = 2; }
     else if (s[1] == '{') {
         size_t n = 0;
@@ -321,10 +420,25 @@ static int tokenize(const char *s, char **argv) {
         }
         while (!word_end(s)) {
             if (w + 8 >= sizeof tokbuf) { tok_error = "satır çok uzun"; return -1; }
-            size_t used;
+            size_t used, before = w;
             if (*s == '$' && (used = expand_var(s, &w))) {
                 if (tok_error) return -1;
                 s += used;
+                // Tırnaksız açılan değer boşluklardan kelimelere bölünür (sh gibi): for x in $LISTE
+                static char piece[1024];
+                size_t pl = w - before < sizeof piece ? w - before : sizeof piece;
+                memcpy(piece, tokbuf + before, pl);
+                w = before;
+                for (size_t k = 0; k < pl; k++) {
+                    char c = piece[k];
+                    if (c != ' ' && c != '\t' && c != '\n') { tokbuf[w++] = c; continue; }
+                    if (w == word_start && !quoted) continue;
+                    if (argc >= MAX_ARGS * 4) { tok_error = "çok fazla kelime"; return -1; }
+                    tokbuf[w++] = '\0';
+                    argv[argc++] = tokbuf + w;
+                    word_start = w;
+                    quoted = false;
+                }
             } else if (*s == '\'') {
                 quoted = true;
                 for (s++; *s && *s != '\''; ) tokbuf[w++] = *s++;
@@ -545,12 +659,71 @@ static void cmd_jobs(void) {
 
 static bool program_path(const char *name, char *path, size_t size);
 
+static int run_file(const char *path);
+
+// test / [ ... ]: 0 doğru, 1 yanlış, 2 kullanım hatası
+static int cmd_test(int argc, char **argv) {
+    if (!strcmp(argv[0], "[")) {
+        if (strcmp(argv[argc - 1], "]")) { eprintf("[: kapanış ']' eksik\n"); return 2; }
+        argc--;
+    }
+    char **a = argv + 1;
+    int n = argc - 1;
+    bool neg = false;
+    if (n > 0 && !strcmp(a[0], "!")) { neg = true; a++; n--; }
+    bool r;
+    struct anka_stat st;
+    if (n == 0) r = false;
+    else if (n == 1) r = a[0][0] != '\0';
+    else if (n == 2) {
+        if (!strcmp(a[0], "-z")) r = !a[1][0];
+        else if (!strcmp(a[0], "-n")) r = a[1][0] != '\0';
+        else if (!strcmp(a[0], "-e")) r = stat(a[1], &st) == 0;
+        else if (!strcmp(a[0], "-f")) r = stat(a[1], &st) == 0 && !st.type;
+        else if (!strcmp(a[0], "-d")) r = stat(a[1], &st) == 0 && st.type;
+        else { eprintf("test: bilinmeyen işleç: %s\n", a[0]); return 2; }
+    } else if (n == 3) {
+        const char *op = a[1];
+        long x = atoi(a[0]), y = atoi(a[2]);
+        if (!strcmp(op, "=") || !strcmp(op, "==")) r = !strcmp(a[0], a[2]);
+        else if (!strcmp(op, "!=")) r = strcmp(a[0], a[2]) != 0;
+        else if (!strcmp(op, "-eq")) r = x == y;
+        else if (!strcmp(op, "-ne")) r = x != y;
+        else if (!strcmp(op, "-lt")) r = x < y;
+        else if (!strcmp(op, "-le")) r = x <= y;
+        else if (!strcmp(op, "-gt")) r = x > y;
+        else if (!strcmp(op, "-ge")) r = x >= y;
+        else { eprintf("test: bilinmeyen işleç: %s\n", op); return 2; }
+    } else { eprintf("test: çok fazla argüman\n"); return 2; }
+    return r != neg ? 0 : 1;
+}
+
+// ELF değilse (betik) /bin/kabuk ile çalıştırılır: kabuk <dosya> <argümanlar>. out en az argc+1 yer.
+static int exec_argv(const char *path, char **argv, int argc, char **out, const char **exec_path) {
+    char h[4];
+    long n = file_read(path, h, 4);
+    if (n == 4 && !memcmp(h, "\x7f" "ELF", 4)) {
+        for (int i = 0; i < argc; i++) out[i] = argv[i];
+        *exec_path = path;
+        return argc;
+    }
+    out[0] = "kabuk";
+    out[1] = (char *)path;
+    if (argc > MAX_ARGS) argc = MAX_ARGS;
+    for (int i = 1; i < argc; i++) out[i + 1] = argv[i];
+    *exec_path = "/bin/kabuk";
+    return argc + 1;
+}
+
 // /bin/<ad>, /programlar/<ad> (kur ile kurulanlar) ya da yol: programı başlat
 static bool run_program(int argc, char **argv, bool background) {
     char path[300];
     if (!program_path(argv[0], path, sizeof path)) return false;
 
-    long pid = spawn(path, argv, argc);
+    char *xargv[MAX_ARGS + 2];
+    const char *xpath;
+    int xargc = exec_argv(path, argv, argc, xargv, &xpath);
+    long pid = spawn(xpath, xargv, xargc);
     if (pid < 0) { error(argv[0], "başlatılamadı", pid); last_status = 126; return true; }
     last_status = 0;
     if (background) {
@@ -564,8 +737,8 @@ static bool run_program(int argc, char **argv, bool background) {
     }
     long code = wait_pid(pid, true);
     last_status = (int)code;
-    if (code == 130) printf("^C\n");
-    if (code != 0) {
+    if (code == 130) { printf("^C\n"); aborted = true; }
+    if (code != 0 && code != 130) {
         color(RENK_SOLUK); printf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
     }
     return true;
@@ -599,6 +772,12 @@ static const char *builtins[][2] = {
     { "export",  "ortama koy (programlar görür): export AD=değer; A=1 program (sadece o komuta)" },
     { "unset",   "değişkeni sil: unset AD" },
     { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
+    { "if",      "if [ -d /ev ]; then ...; elif ...; else ...; fi" },
+    { "for",     "for x in a b $L; do ...; done; while/until koşul; do ...; done; break, continue" },
+    { "test",    "[ -e/-f/-d yol ], [ -z/-n s ], [ a = b ], [ 5 -lt 7 ] (-eq -ne -le -gt -ge), ! ile değil" },
+    { "$((..))", "aritmetik: i=$((i + 1)), $(( (2+3)*4 % 7 )), karşılaştırma 1/0" },
+    { "Betik",   "kabuk dosya.sh a b ($0 $1 $# $@, shift, exit n) ya da doğrudan: /ev/b.sh; kabuk -c 'komut'" },
+    { "source",  "dosyayı bu kabukta çalıştır: source dosya (ya da . dosya)" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -833,7 +1012,11 @@ static bool execute(int argc, char **argv) {
     bool background = false;
     if (argc > 1 && argv[argc - 1] == op_bg) { background = true; argc--; }
 
-    if (!strcmp(c, "exit") || !strcmp(c, "çık")) return false;
+    if (!strcmp(c, "exit") || !strcmp(c, "çık")) {
+        if (argc > 1) last_status = atoi(argv[1]);
+        exit_requested = true;
+        return false;
+    }
     char path[300];
     if (program_path(c, path, sizeof path)) { run_program(argc, argv, background); return true; }
     if (!run_internal(argc, argv)) {
@@ -848,6 +1031,18 @@ static bool run_internal(int argc, char **argv) {
     const char *c = argv[0];
     last_status = 0;
     if (!strcmp(c, "help")) cmd_help();
+    else if (!strcmp(c, "test") || !strcmp(c, "[")) last_status = cmd_test(argc, argv);
+    else if (!strcmp(c, "true") || !strcmp(c, ":")) last_status = 0;
+    else if (!strcmp(c, "false")) last_status = 1;
+    else if (!strcmp(c, "shift")) {
+        int n = argc > 1 ? atoi(argv[1]) : 1;
+        if (n < 0 || n >= posc) last_status = 1;
+        else { posv[n] = posv[0]; posv += n; posc -= n; }
+    }
+    else if (!strcmp(c, "source") || !strcmp(c, ".")) {
+        if (argc < 2) { eprintf("Kullanım: source dosya\n"); last_status = 2; }
+        else last_status = run_file(argv[1]);
+    }
     else if (!strcmp(c, "set")) {
         for (int i = 0; i < nvars; i++) printf("%s%s=%s\n", getenv(vars[i].name) ? "export " : "", vars[i].name, vars[i].value);
     }
@@ -999,10 +1194,11 @@ static void run_pipeline(char **tok, int ntok) {
     for (int i = internal0 ? 1 : 0; i < n; i++) {
         int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
         // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
-        char *args[MAX_ARGS];
+        char *args[MAX_ARGS + 2];
         int ac = stage_argc[i] < MAX_ARGS ? stage_argc[i] : MAX_ARGS;
-        for (int k = 0; k < ac; k++) args[k] = stage_argv[i][k];
-        pids[i] = spawn_io(paths[i], args, ac, in, out);
+        const char *xpath;
+        ac = exec_argv(paths[i], stage_argv[i], ac, args, &xpath);
+        pids[i] = spawn_io(xpath, args, ac, in, out);
         if (pids[i] < 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
         else alive++;
     }
@@ -1048,6 +1244,7 @@ static void run_pipeline(char **tok, int ntok) {
     if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
     int last = codes[n - 1];
     last_status = interrupted ? 130 : last;
+    if (interrupted) aborted = true;
     if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
         color(RENK_SOLUK); printf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
     }
@@ -1078,8 +1275,12 @@ static bool run_segment(const char *seg) {
         return true;
     }
     char *saved[MAX_ARGS];
+    static char names_store[8][MAX_ARGS][32];         // iç içe (source) çağrılar tokbuf'ı ezebilir
+    static int nest;
     if (first > MAX_ARGS) first = MAX_ARGS;
+    char (*names)[32] = names_store[nest < 8 ? nest : 7];
     for (int i = 0; i < first; i++) {
+        snprintf(names[i], 32, "%s", argv[i]);
         const char *old = getenv(argv[i]);
         saved[i] = NULL;
         if (old && (saved[i] = malloc(strlen(old) + 1))) strcpy(saved[i], old);
@@ -1089,18 +1290,22 @@ static bool run_segment(const char *seg) {
     int cmdc = argc - first;
     bool piped = false, keep = true;
     for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
+    nest++;
     if (piped) run_pipeline(cmd, cmdc);
     else keep = execute(cmdc > MAX_ARGS ? MAX_ARGS : cmdc, cmd);
+    nest--;
     for (int i = 0; i < first; i++) {
-        if (saved[i]) { setenv(argv[i], saved[i]); free(saved[i]); }
-        else unsetenv(argv[i]);
+        if (saved[i]) { setenv(names[i], saved[i]); free(saved[i]); }
+        else unsetenv(names[i]);
     }
     return keep;
 }
 
 // false: kabuktan çık
 static bool run_line(const char *text) {
-    static char seg[LINE_MAX + 1];
+    char *seg = malloc(strlen(text) + 1);
+    if (!seg) return true;
+    bool keep = true;
     int next_kind = LIST_SEQ;
     const char *s = text;
     while (*s) {
@@ -1119,6 +1324,7 @@ static bool run_line(const char *text) {
             if (e[0] == '|' && e[1] == '|') { kind = LIST_OR; skip = 2; break; }
         }
         size_t n = (size_t)(e - s);
+        if (keep == false) break;
         memcpy(seg, s, n);
         seg[n] = '\0';
         bool blank = true;
@@ -1127,43 +1333,303 @@ static bool run_line(const char *text) {
             color(RENK_KIRMIZI); eprintf("kabuk: '%s' öncesinde komut yok\n", kind == LIST_SEQ ? ";" : kind == LIST_AND ? "&&" : "||");
             color(RENK_NORMAL);
             last_status = 2;
-            return true;
+            break;
         }
         bool run = next_kind == LIST_SEQ || (next_kind == LIST_AND && last_status == 0) || (next_kind == LIST_OR && last_status != 0);
-        if (run && !blank && !run_segment(seg)) return false;
-        if (kind < 0) break;
+        if (run && !blank && !run_segment(seg)) keep = false;
+        if (kind < 0 || !keep || aborted) break;
         next_kind = kind;
         s = e + skip;
     }
-    return true;
+    free(seg);
+    return keep;
 }
 
-// Açılışta /ev/.kabukrc satırlarını çalıştırır (değişkenler, cd ...); # ile başlayan satırlar yorum
-static void run_rc(void) {
-    static char buf[4096];
-    long n = file_read("/ev/.kabukrc", buf, sizeof buf - 1);
-    if (n <= 0) return;
-    buf[n] = '\0';
-    for (char *l = buf; *l; ) {
-        char *e = strchr(l, '\n');
-        char *next = e ? e + 1 : l + strlen(l);
-        if (e) *e = '\0';
-        if (e > l && e[-1] == '\r') e[-1] = '\0';
-        char *t = l;
-        while (*t == ' ' || *t == '\t') t++;
-        if (*t && *t != '#') run_line(t);
-        l = next;
+// ---- betikler: ifadeler ve denetim yapıları --------------------------------------
+// Metin, tırnakları gözeterek satır sonları ve ';' ile ifadelere bölünür ('#' ile başlayan kelimeden
+// satır sonuna kadar yorum). İfadenin ilk kelimesi if/elif/else/fi, for/while/until/do/done ise
+// yapı kurulur; diğerleri run_line ile (&& || ile) çalışır. Döngü gövdesi her turda yeniden
+// ayrıştırılır, böylece değişkenler güncel olur.
+struct stmts { char **v; int n, cap; };
+
+static bool is_kw(const char *s, const char *kw) {
+    size_t l = strlen(kw);
+    return !strncmp(s, kw, l) && (s[l] == '\0' || s[l] == ' ' || s[l] == '\t');
+}
+
+static const char *after_kw(const char *s) {
+    while (*s && *s != ' ' && *s != '\t') s++;
+    while (*s == ' ' || *s == '\t') s++;
+    return s;
+}
+
+static void st_add(struct stmts *st, const char *s, size_t n) {
+    while (n && (*s == ' ' || *s == '\t' || *s == '\r')) { s++; n--; }
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r')) n--;
+    if (!n) return;
+    // "then komut", "else komut", "do komut": anahtar kelime ayrı ifade olsun
+    static const char *const lead[] = { "then", "else", "do" };
+    for (int k = 0; k < 3; k++) {
+        size_t l = strlen(lead[k]);
+        if (n > l && !strncmp(s, lead[k], l) && (s[l] == ' ' || s[l] == '\t')) {
+            st_add(st, s, l);
+            st_add(st, s + l, n - l);
+            return;
+        }
+    }
+    if (st->n == st->cap) {
+        int nc = st->cap ? st->cap * 2 : 32;
+        char **nv = realloc(st->v, (size_t)nc * sizeof *nv);
+        if (!nv) return;
+        st->v = nv;
+        st->cap = nc;
+    }
+    char *c = malloc(n + 1);
+    if (!c) return;
+    memcpy(c, s, n);
+    c[n] = '\0';
+    st->v[st->n++] = c;
+}
+
+// false: ';' öncesinde komut yok
+static bool st_split(const char *t, struct stmts *st) {
+    const char *start = t;
+    char q = 0;
+    for (const char *p = t; ; p++) {
+        char c = *p;
+        if (!c) { st_add(st, start, (size_t)(p - start)); return true; }
+        if (q == '\'') { if (c == '\'') q = 0; continue; }
+        if (q == '"') { if (c == '\\' && p[1]) p++; else if (c == '"') q = 0; continue; }
+        if (c == '\'' || c == '"') { q = c; continue; }
+        if (c == '\\' && p[1]) { p++; continue; }
+        if (c == '#' && (p == t || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n' || p[-1] == ';')) {
+            st_add(st, start, (size_t)(p - start));
+            while (p[1] && p[1] != '\n') p++;
+            start = p + 1;
+            continue;
+        }
+        if (c == ';') {
+            const char *b = start;
+            while (b < p && (*b == ' ' || *b == '\t' || *b == '\r' || *b == '\n')) b++;
+            if (b == p) return false;
+        }
+        if (c == '\n' || c == ';') { st_add(st, start, (size_t)(p - start)); start = p + 1; }
     }
 }
 
-int main(void) {
-    anka_ignore_epipe = true;   // borunun okuyanı kapansa da kabuk çalışmaya devam etmeli
+static void st_free(struct stmts *st) {
+    for (int i = 0; i < st->n; i++) free(st->v[i]);
+    free(st->v);
+}
+
+enum { FLOW_NEXT, FLOW_EXIT, FLOW_BREAK, FLOW_CONT };
+static int loop_depth;
+
+static bool opens_block(const char *s) { return is_kw(s, "if") || is_kw(s, "for") || is_kw(s, "while") || is_kw(s, "until"); }
+static bool closes_block(const char *s) { return is_kw(s, "fi") || is_kw(s, "done"); }
+
+// [i, end) içinde aynı derinlikteki ilk kw1 ya da kw2; yoksa -1
+static int find_kw(char **v, int i, int end, const char *kw1, const char *kw2) {
+    int d = 0;
+    for (; i < end; i++) {
+        if (d == 0 && (is_kw(v[i], kw1) || (kw2 && is_kw(v[i], kw2)))) return i;
+        if (opens_block(v[i])) d++;
+        else if (closes_block(v[i]) && --d < 0) return -1;
+    }
+    return -1;
+}
+
+static int syntax(const char *msg) {
+    color(RENK_KIRMIZI); eprintf("kabuk: sözdizimi hatası: %s\n", msg); color(RENK_NORMAL);
+    last_status = 2;
+    return FLOW_EXIT;
+}
+
+static int run_simple(const char *s) {
+    if (!*s) return FLOW_NEXT;
+    if (!run_line(s) || aborted) return FLOW_EXIT;
+    return FLOW_NEXT;
+}
+
+static bool loop_interrupted(void) {
+    if (!ctrl_c_pressed()) return false;
+    while (key_ready()) read_key();
+    printf("^C\n");
+    aborted = true;
+    last_status = 130;
+    return true;
+}
+
+static int exec_block(char **v, int from, int to);
+
+// do ... done gövdesi; döngü devam etmeli mi (FLOW_NEXT) yoksa çıkılmalı mı
+static int run_body(char **v, int from, int to, bool *stop) {
+    loop_depth++;
+    int r = exec_block(v, from, to);
+    loop_depth--;
+    *stop = r == FLOW_BREAK || r == FLOW_EXIT;
+    return r == FLOW_EXIT ? FLOW_EXIT : FLOW_NEXT;
+}
+
+static int exec_block(char **v, int from, int to) {
+    for (int i = from; i < to; ) {
+        if (aborted || exit_requested) return FLOW_EXIT;
+        const char *s = v[i];
+        if (is_kw(s, "if")) {
+            int fi = find_kw(v, i + 1, to, "fi", NULL);
+            if (fi < 0) return syntax("'if' için 'fi' eksik");
+            int c = i;
+            bool taken = false;
+            while (c < fi && !taken) {
+                if (is_kw(v[c], "else")) { taken = true; int r = exec_block(v, c + 1, fi); if (r) return r; break; }
+                int th = find_kw(v, c + 1, fi, "then", NULL);
+                if (th < 0) return syntax("'then' eksik");
+                int nx = find_kw(v, th + 1, fi, "elif", "else");
+                if (nx < 0) nx = fi;
+                int r = run_simple(after_kw(v[c]));
+                if (!r) r = exec_block(v, c + 1, th);
+                if (r) return r;
+                if (last_status == 0) { taken = true; r = exec_block(v, th + 1, nx); if (r) return r; }
+                c = nx;
+            }
+            if (!taken) last_status = 0;
+            i = fi + 1;
+            continue;
+        }
+        if (is_kw(s, "while") || is_kw(s, "until")) {
+            bool until = is_kw(s, "until");
+            int dd = find_kw(v, i + 1, to, "do", NULL);
+            int dn = dd < 0 ? -1 : find_kw(v, dd + 1, to, "done", NULL);
+            if (dn < 0) return syntax("döngü için 'do ... done' eksik");
+            int status = 0;
+            for (;;) {
+                if (loop_interrupted()) return FLOW_EXIT;
+                int r = run_simple(after_kw(s));
+                if (!r) r = exec_block(v, i + 1, dd);
+                if (r) return r;
+                if ((last_status == 0) == until) break;
+                bool stop;
+                if (run_body(v, dd + 1, dn, &stop)) return FLOW_EXIT;
+                status = last_status;
+                if (stop) break;
+            }
+            last_status = status;
+            i = dn + 1;
+            continue;
+        }
+        if (is_kw(s, "for")) {
+            int dd = find_kw(v, i + 1, to, "do", NULL);
+            int dn = dd < 0 ? -1 : find_kw(v, dd + 1, to, "done", NULL);
+            if (dn < 0) return syntax("'for' için 'do ... done' eksik");
+            static char *tv[MAX_ARGS * 4];
+            int tc = tokenize(after_kw(s), tv);
+            if (tc < 0) return syntax(tok_error);
+            if (tc < 1 || !var_char(tv[0][0], true) || (tc > 1 && strcmp(tv[1], "in")))
+                return syntax("for AD in kelimeler; do ...; done");
+            // Kelimeler tokbuf'ta; gövde onu ezer: kopyala
+            char name[32];
+            snprintf(name, sizeof name, "%s", tv[0]);
+            int nw = tc > 1 ? tc - 2 : (posc > 0 ? posc - 1 : 0);
+            char **words = malloc((size_t)(nw + 1) * sizeof *words);
+            if (!words) return FLOW_EXIT;
+            for (int k = 0; k < nw; k++) {
+                const char *w = tc > 1 ? tv[k + 2] : posv[k + 1];
+                words[k] = malloc(strlen(w) + 1);
+                if (words[k]) strcpy(words[k], w);
+            }
+            int ret = FLOW_NEXT;
+            last_status = 0;
+            for (int k = 0; k < nw; k++) {
+                if (loop_interrupted()) { ret = FLOW_EXIT; break; }
+                var_assign(name, words[k] ? words[k] : "", false);
+                bool stop;
+                if (run_body(v, dd + 1, dn, &stop)) { ret = FLOW_EXIT; break; }
+                if (stop) break;
+            }
+            for (int k = 0; k < nw; k++) free(words[k]);
+            free(words);
+            if (ret) return ret;
+            i = dn + 1;
+            continue;
+        }
+        if (is_kw(s, "break") || is_kw(s, "continue")) {
+            if (!loop_depth) return syntax("döngü dışında break/continue");
+            return is_kw(s, "break") ? FLOW_BREAK : FLOW_CONT;
+        }
+        if (is_kw(s, "then") || is_kw(s, "elif") || is_kw(s, "else") || is_kw(s, "fi") || is_kw(s, "do") || is_kw(s, "done")) {
+            static char m[64];
+            snprintf(m, sizeof m, "beklenmeyen '%s'", s);
+            char *sp = strchr(m + 13, ' ');
+            if (sp) { sp[0] = '\''; sp[1] = '\0'; }
+            return syntax(m);
+        }
+        int r = run_simple(s);
+        if (r) return r;
+        i++;
+    }
+    return FLOW_NEXT;
+}
+
+// Metni (satır ya da betik) çalıştırır
+static void run_text(const char *text) {
+    struct stmts st = { 0 };
+    if (!st_split(text, &st)) {
+        st_free(&st);
+        syntax("';' öncesinde komut yok");
+        return;
+    }
+    int saved_depth = loop_depth;
+    loop_depth = 0;
+    exec_block(st.v, 0, st.n);
+    loop_depth = saved_depth;
+    st_free(&st);
+}
+
+// Dosyayı bu kabukta çalıştırır (source, .kabukrc, betik); çıkış kodu
+static int run_file(const char *path) {
+    static int depth;
+    if (depth >= 8) { eprintf("kabuk: source çok derin\n"); return 2; }
+    struct anka_stat st;
+    if (stat(path, &st) < 0 || st.type) { eprintf("kabuk: %s okunamadı\n", path); return 127; }
+    char *buf = malloc(st.size + 1);
+    if (!buf) return 1;
+    long n = file_read(path, buf, st.size);
+    buf[n > 0 ? n : 0] = '\0';
+    depth++;
+    last_status = 0;
+    run_text(buf);
+    depth--;
+    free(buf);
+    return last_status;
+}
+
+int main(int argc, char **argv) {
+    anka_ignore_epipe = true;   // borunun okuyanı kalsa da kabuk çalışmaya devam etmeli
     if (!getenv("EV")) var_assign("EV", "/ev", true);   // ev dizini (~); programlar da görür
+    posv = argv;
+    posc = argc;
+    // Betik ya da -c: etkileşimsiz
+    if (argc >= 3 && !strcmp(argv[1], "-c")) {
+        static char *pv[MAX_ARGS + 2];
+        pv[0] = "kabuk";
+        posc = 1;
+        for (int i = 3; i < argc && posc < MAX_ARGS + 1; i++) pv[posc++] = argv[i];
+        posv = pv;
+        run_text(argv[2]);
+        return last_status;
+    }
+    if (argc >= 2) {
+        posv = argv + 1;                                // $0 betiğin yolu
+        posc = argc - 1;
+        return run_file(argv[1]);
+    }
+
     color(RENK_TURUNCU); printf("kabuk");
     color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
     printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);
     printf(", Mark ile konuşmak için "); color(RENK_MAVI); printf("mark"); color(RENK_NORMAL); printf(" yaz.\n\n");
-    run_rc();
+    struct anka_stat rc;
+    if (stat("/ev/.kabukrc", &rc) == 0) { run_file("/ev/.kabukrc"); exit_requested = false; aborted = false; }
 
     for (;;) {
         check_jobs();
@@ -1172,8 +1638,10 @@ int main(void) {
         add_history();
         static char copy[LINE_MAX + 1];
         memcpy(copy, line, line_len + 1);       // line, çalışan komut sırasında değişmesin
-        if (!run_line(copy)) break;
+        aborted = false;
+        run_text(copy);
+        if (exit_requested) break;
     }
     printf("Güle güle!\n");
-    return 0;
+    return last_status;
 }

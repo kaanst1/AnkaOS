@@ -446,7 +446,7 @@ def degisken(t):
     expect(out("echo \"$A suyu\" '$A'") == "elma suyu $A", "tırnak içinde açma / tek tırnakta değil")
     expect(out("echo \\$A") == "$A", "kaçışlı $")
     expect(out("echo x$YOKx-$YOK-") == "x--", "tanımsız değişken boş")
-    expect(out("echo $5 $ a") == "$5 $ a", "değişken olmayan $ düz kalır")
+    expect(out("echo $ a $5") == "$ a", "değişken olmayan $ düz kalır, boş $5 düşer")
     out("A='iki kelime'")
     expect(out("echo [$A]") == "[iki kelime]", "boşluklu değer bölünmez")
     expect(out("echo ~ ~/x") == "/ev /ev/x", "~ ev dizini")
@@ -489,6 +489,48 @@ def degisken(t):
     vm.boot()
     expect(out("echo $SELAM") == "merhaba", ".kabukrc değişkeni")
     expect(out("pwd") == "/belgeler", ".kabukrc cd")
+
+
+@test
+def betik(t):
+    """Betikler: if/for/while, [ ], $(( )), break/continue, dosyadan betik ve argümanlar, source, Ctrl+C."""
+    vm = t.vm()
+    vm.boot()
+    def out(cmd):
+        return "\n".join(l for l in vm.run(cmd).strip().split("\n") if not re.match(r"\[.* çıkış kodu \d+\]$", l))
+    expect(out("for i in 1 2 3; do echo s$i; done") == "s1\ns2\ns3", "for")
+    expect(out("L='x y z'; for k in $L; do echo -$k; done") == "-x\n-y\n-z", "tırnaksız değişken kelimelere bölünür")
+    expect(out("if [ -d /ev ]; then echo var; else echo yok; fi") == "var", "if/else")
+    expect(out("if false; then echo a; elif true; then echo b; else echo c; fi") == "b", "elif")
+    expect(out("if [ -f /yok ]; then echo a; fi; echo $?") == "0", "dal çalışmayan if 0")
+    expect(out("i=0; while [ $i -lt 3 ]; do echo w$i; i=$((i+1)); done") == "w0\nw1\nw2", "while + aritmetik")
+    expect(out("n=3; until [ $n -eq 0 ]; do echo u$n; n=$((n-1)); done") == "u3\nu2\nu1", "until")
+    expect(out("echo $((2+3*4)) $(( (2+3)*4 )) $((7/2)) $((7%3)) $((-5+1)) $((3>2)) $((2==3))") == "14 20 3 1 -4 1 0", "aritmetik")
+    expect_in("aritmetik hatası", vm.run("echo $((1/0))"))
+    expect(out("for x in a b c d; do if [ $x = c ]; then break; fi; echo $x; done") == "a\nb", "break")
+    expect(out("for x in 1 2 3 4; do if [ $((x % 2)) -eq 0 ]; then continue; fi; echo t$x; done") == "t1\nt3", "continue")
+    expect(out("for a in 1 2; do for b in x y; do echo $a$b; done; done") == "1x\n1y\n2x\n2y", "iç içe döngü")
+    expect(out('[ abc = abc ] && echo eş; [ 5 -gt 3 ] && echo büyük; [ -z "" ] && echo boş; [ ! -e /yok ] && echo yok') == "eş\nbüyük\nboş\nyok", "test / [")
+    expect_in("sözdizimi hatası", vm.run("if true; then echo a"))
+    expect_in("beklenmeyen 'done'", vm.run("done"))
+    # Dosyadan betik: argümanlar, yorumlar, çok satırlı yapı, exit kodu
+    lines = ["#!/bin/kabuk", "# toplama betiği", 'echo "betik: $0 $# $1 $2"', "toplam=0",
+             "for n in $@; do", "    toplam=$((toplam + n))   # biriktir", "done", "echo toplam $toplam",
+             "if [ $toplam -gt 5 ]", "then", "    echo büyük", "fi", "exit 3"]
+    vm.run("rm /ev/b.sh 2> /tmp/x")
+    for l in lines:
+        vm.run("echo '" + l + "' >> /ev/b.sh")
+    expect(out("kabuk /ev/b.sh 1 2 3; echo kod $?") == "betik: /ev/b.sh 3 1 2\ntoplam 6\nbüyük\nkod 3", "kabuk betik.sh")
+    expect(out("/ev/b.sh 4 5 | bul toplam") == "toplam 9", "betik doğrudan ve boruda")
+    expect(out("kabuk -c 'echo c:$1 $#' bir iki") == "c:bir 2", "kabuk -c")
+    vm.run("echo 'V=kaynak; shift' > /ev/v.sh")
+    expect(out(". /ev/v.sh; echo $V") == "kaynak", "source / .")
+    # Ctrl+C döngüyü durdurur
+    start = len(vm.text())
+    vm.send("while true; do yuk 50000000; done\r")
+    time.sleep(1.5)
+    vm.ctrl_c()
+    expect(out("echo sonra") == "sonra", "Ctrl+C sonrası kabuk çalışıyor")
 
 
 @test
