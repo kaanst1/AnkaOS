@@ -3,6 +3,7 @@
 #include "io.h"
 #include "irq.h"
 #include "keyboard.h"
+#include "timer.h"
 
 #define COM1 0x3F8
 #define COM2 0x2F8
@@ -76,6 +77,7 @@ void serial_write_hex(uint64_t n) {
 // UTF-8 çözülür; \r -> \n, DEL -> Backspace, ESC [ A/B/C/D/H/F, ESC [ 3~ / 5~ / 6~ -> özel tuşlar.
 static uint32_t u8_cp;          // birikmekte olan UTF-8 kod noktası
 static int u8_left;             // beklenen devam baytı
+static uint64_t esc_at;          // ESC'nin geldiği tick (tek başına Esc tuşu mu, dizinin başı mı)
 static int esc_state;           // 0: normal, 1: ESC görüldü, 2: ESC [ görüldü
 static int esc_num;
 
@@ -127,7 +129,12 @@ static void serial_byte(uint8_t b) {
 static void serial_irq(struct interrupt_frame *frame) {
     (void)frame;
     while (inb(COM1 + 5) & 0x01) serial_byte(inb(COM1));
-    if (esc_state == 1) { esc_state = 0; serial_key(27); }   // tek başına Esc tuşu
+    if (esc_state == 1) esc_at = timer_ticks();   // devamı (ör. "[D") yolda olabilir: serial_tick karar verir
+}
+
+// Zamanlayıcıdan her tick: ESC'den sonra 30 ms içinde '[' gelmediyse tek başına Esc tuşuydu
+void serial_tick(void) {
+    if (esc_state == 1 && esc_at && timer_ticks() - esc_at >= 30) { esc_state = 0; esc_at = 0; serial_key(27); }
 }
 
 void serial_input_init(void) {

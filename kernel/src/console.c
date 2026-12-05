@@ -213,7 +213,33 @@ static void newline(void) {
     }
 }
 
+// ANSI kaçışlarının küçük bir alt kümesi: ESC [ n D (imleç sola, silmeden), ESC [ n C (sağa).
+// Diğer ESC [ ... dizileri (ör. renk 'm') yutulur. Satır düzenleyiciler (kabuk) imleci böyle taşır.
+static int esc_state, esc_n;
+
+static void cursor_left(void) {
+    if (cur_x == 0) {
+        if (cur_y == 0) return;
+        cur_y--;
+        cur_x = cols;
+    }
+    cur_x--;
+}
+
 static void putc_raw(uint32_t cp) {
+    if (esc_state == 1) {
+        if (cp == '[') { esc_state = 2; esc_n = 0; return; }
+        esc_state = 0;
+    } else if (esc_state == 2) {
+        if (cp >= '0' && cp <= '9') { if (esc_n < 1000) esc_n = esc_n * 10 + (int)(cp - '0'); return; }
+        if (cp == ';') return;
+        esc_state = 0;
+        int n = esc_n ? esc_n : 1;
+        if (cp == 'D') while (n--) cursor_left();
+        else if (cp == 'C') while (n--) { if (cur_x < cols - 1) cur_x++; else if (cur_y < rows - 1) { cur_x = 0; cur_y++; } }
+        return;
+    }
+    if (cp == 27) { esc_state = 1; return; }
     switch (cp) {
     case '\n': newline(); return;
     case '\r': cur_x = 0; return;
@@ -222,12 +248,8 @@ static void putc_raw(uint32_t cp) {
         return;
     case '\b':
         // Satır başındaysak bir önceki satırın sonuna dön (alt satıra taşmış komut girdisi için)
-        if (cur_x == 0) {
-            if (cur_y == 0) return;
-            cur_y--;
-            cur_x = cols;
-        }
-        cur_x--;
+        if (cur_x == 0 && cur_y == 0) return;
+        cursor_left();
         cells[cur_y][cur_x] = (struct cell){ ' ', fg_color };
         draw_cell(cur_x, cur_y);
         return;

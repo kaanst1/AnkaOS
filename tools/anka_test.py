@@ -164,9 +164,16 @@ class VM:
     # ---- giriş -------------------------------------------------------------------------------
     def send(self, s):
         # Kernel tamponu 128 tuş: parça parça yolla
+        # (ESC [ ... dizileri bölünmez: kernel parçanın sonunda kalan ESC'yi tek başına Esc tuşu sayar)
         data = s.encode("utf-8")
-        for i in range(0, len(data), 32):
-            self.ser.sendall(data[i:i + 32])
+        i = 0
+        while i < len(data):
+            j = min(i + 32, len(data))
+            k = data.rfind(b"\x1b", i, j)
+            if k > i and j < len(data) and not re.match(rb"\x1b\[[0-9;]*[A-Za-z~]", data[k:j]):
+                j = k
+            self.ser.sendall(data[i:j])
+            i = j
             time.sleep(0.02)
 
     def run(self, cmd, timeout=60, ok_errors=False):
@@ -408,6 +415,17 @@ def kabuk(t):
     shown = vm.text()[start:]
     expect("a/" in shown and "h.txt" in shown, f"Tab listesi eksik:\n{shown}")
     vm.ctrl_c()
+    # Satır düzenleme: ←/→, Home/End, Delete, Backspace ortada, Ctrl+U/K, satır ortasında Tab
+    L, R, HOME, END, DEL = "\x1b[D", "\x1b[C", "\x1b[H", "\x1b[F", "\x1b[3~"
+    expect(vm.run("echo ab" + L * 2 + "X").strip() == "Xab", "ortaya ekleme")
+    expect(vm.run("merhaba" + HOME + "echo ").strip() == "merhaba", "Home")
+    expect(vm.run("echo abcd" + L * 2 + "\x7f").strip() == "acd", "ortada geri silme")
+    expect(vm.run("Xecho q" + HOME + DEL).strip() == "q", "Delete")
+    expect(vm.run("echo şğü" + L + "\x7f" + END + "ç").strip() == "şüç", "Türkçe karakterle düzenleme")
+    expect(vm.run("yanlış\x15echo doğru").strip() == "doğru", "Ctrl+U")
+    expect(vm.run("echo iyi kötü" + L * 5 + "\x0b").strip() == "iyi", "Ctrl+K")
+    expect(vm.run("echo 12345" + L * 3 + R + "-").strip() == "123-45", "sağ ok")
+    expect_in("3 satır", vm.run("cat /tmp/s.t | say" + L * 6 + "\t"))
     # Ctrl+C ile uzun süren programı durdur
     start = len(vm.text())
     vm.send("yuk 900000000\r")

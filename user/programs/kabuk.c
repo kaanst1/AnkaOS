@@ -41,7 +41,40 @@ static void prompt(void) {
     color(RENK_NORMAL);
 }
 
+// Satır düzenleme: imleç (line_pos, bayt) satırın herhangi bir yerinde olabilir. Ekran imleci
+// ESC [ n D ile silmeden sola taşınır; sağa gitmek için alttaki karakter yeniden yazılır.
+static size_t line_pos;
+
+static void cursor_back(size_t chars) {
+    if (!chars) return;
+    char b[16];
+    int n = snprintf(b, sizeof b, "\x1b[%luD", (unsigned long)chars);
+    write(b, (size_t)n);
+}
+
+static size_t prev_char(size_t i) {
+    do i--; while (i > 0 && ((unsigned char)line[i] & 0xC0) == 0x80);
+    return i;
+}
+static size_t next_char(size_t i) {
+    do i++; while (i < line_len && ((unsigned char)line[i] & 0xC0) == 0x80);
+    return i;
+}
+
+// İmleçten sonrasını yeniden yazar (extra: silinen karakterler için sona boşluk), imleci geri getirir
+static void redraw_tail(size_t extra) {
+    write(line + line_pos, line_len - line_pos);
+    for (size_t i = 0; i < extra; i++) write(" ", 1);
+    cursor_back(utf8_len(line + line_pos) + extra);
+}
+
+static void move_end(void) {
+    write(line + line_pos, line_len - line_pos);
+    line_pos = line_len;
+}
+
 static void erase_line(void) {
+    move_end();
     for (size_t n = utf8_len(line); n > 0; n--) write("\b", 1);
 }
 
@@ -52,24 +85,71 @@ static void set_line(const char *s) {
     memcpy(line, s, line_len);
     line[line_len] = '\0';
     write(line, line_len);
+    line_pos = line_len;
+}
+
+// İmlecin olduğu yere ekler
+static bool insert_text(const char *s, size_t n) {
+    if (line_len + n > LINE_MAX) return false;
+    memmove(line + line_pos + n, line + line_pos, line_len - line_pos + 1);
+    memcpy(line + line_pos, s, n);
+    line_len += n;
+    write(s, n);
+    line_pos += n;
+    if (line_pos < line_len) redraw_tail(0);
+    return true;
+}
+
+// [from, to) baytlarını siler; imleç from'da olmalı
+static void delete_range(size_t from, size_t to) {
+    size_t chars = 0;
+    for (size_t i = from; i < to; i = next_char(i)) chars++;
+    memmove(line + from, line + to, line_len - to + 1);
+    line_len -= to - from;
+    redraw_tail(chars);
 }
 
 static void complete(void);         // Tab tamamlama (aşağıda)
 
 // false: Ctrl+C ile iptal
 static bool read_line(void) {
-    line_len = 0;
+    line_len = line_pos = 0;
     line[0] = '\0';
     int hpos = hist_count;
     for (;;) {
         uint32_t k = read_key();
-        if (k == '\n') { write("\n", 1); return true; }
-        if (k == 3) { printf("^C\n"); line_len = 0; line[0] = '\0'; return false; }
+        if (k == '\n') { move_end(); write("\n", 1); return true; }
+        // Ctrl+C: kernel bayrağını da tüket, yoksa sonraki komut başlar başlamaz kesilir
+        if (k == 3) { ctrl_c_pressed(); move_end(); printf("^C\n"); line_len = line_pos = 0; line[0] = '\0'; return false; }
         if (k == '\b') {
-            if (line_len == 0) continue;
-            do line_len--; while (line_len > 0 && ((unsigned char)line[line_len] & 0xC0) == 0x80);
-            line[line_len] = '\0';
-            write("\b", 1);
+            if (line_pos == 0) continue;
+            size_t p = prev_char(line_pos);
+            cursor_back(1);
+            line_pos = p;
+            delete_range(p, next_char(p));
+        } else if (k == TUS_SIL || k == 4) {         // Delete, Ctrl+D
+            if (line_pos < line_len) delete_range(line_pos, next_char(line_pos));
+        } else if (k == TUS_SOL || k == 2) {         // Ctrl+B
+            if (line_pos > 0) { line_pos = prev_char(line_pos); cursor_back(1); }
+        } else if (k == TUS_SAG || k == 6) {         // Ctrl+F
+            if (line_pos < line_len) { size_t n = next_char(line_pos); write(line + line_pos, n - line_pos); line_pos = n; }
+        } else if (k == TUS_BAS || k == 1) {         // Home, Ctrl+A
+            size_t c = 0;
+            for (size_t i = 0; i < line_pos; i = next_char(i)) c++;
+            cursor_back(c);
+            line_pos = 0;
+        } else if (k == TUS_SON || k == 5) {         // End, Ctrl+E
+            move_end();
+        } else if (k == 11) {                        // Ctrl+K: imleçten sona kadar sil
+            if (line_pos < line_len) delete_range(line_pos, line_len);
+        } else if (k == 21) {                        // Ctrl+U: başından imlece kadar sil
+            if (line_pos > 0) {
+                size_t to = line_pos, c = 0;
+                for (size_t i = 0; i < to; i = next_char(i)) c++;
+                cursor_back(c);
+                line_pos = 0;
+                delete_range(0, to);
+            }
         } else if (k == '\t') {
             complete();
         } else if (k == 12) {                       // Ctrl+L
@@ -77,6 +157,7 @@ static bool read_line(void) {
             kcmd(a, 1);
             prompt();
             write(line, line_len);
+            cursor_back(utf8_len(line + line_pos));
         } else if (k == TUS_YUKARI) {
             if (hpos > 0) set_line(history[--hpos]);
         } else if (k == TUS_ASAGI) {
@@ -85,11 +166,7 @@ static bool read_line(void) {
         } else if (k >= 32 && k < 0xE000 && k != 127) {
             char enc[4];
             int n = utf8_encode(k, enc);
-            if (line_len + (size_t)n > LINE_MAX) continue;
-            memcpy(line + line_len, enc, (size_t)n);
-            line_len += (size_t)n;
-            line[line_len] = '\0';
-            write(enc, (size_t)n);
+            insert_text(enc, (size_t)n);
         }
     }
 }
@@ -401,6 +478,7 @@ static const char *builtins[][2] = {
     { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
     { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
     { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },
+    { "Oklar",   "← → Home End ile satırda gezin; Del sil, Ctrl+U/K başa/sona kadar sil, ↑ ↓ geçmiş" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -476,15 +554,6 @@ static void add_match(const char *name, bool dir, const char *prefix, size_t ple
     match_dir[nmatch++] = dir;
 }
 
-static bool insert_text(const char *s, size_t n) {
-    if (line_len + n > LINE_MAX) return false;
-    memcpy(line + line_len, s, n);
-    line_len += n;
-    line[line_len] = '\0';
-    write(s, n);
-    return true;
-}
-
 // Tamamlanan metni, kelimenin o anki tırnak durumuna uygun yazar
 static void insert_escaped(const char *s, size_t n, char quote) {
     for (size_t i = 0; i < n; i++) {
@@ -540,6 +609,7 @@ static void list_matches(void) {
     }
     prompt();
     write(line, line_len);
+    cursor_back(utf8_len(line + line_pos));
 }
 
 static void complete(void) {
@@ -549,6 +619,8 @@ static void complete(void) {
     char quote = 0;
     bool in_word = false, redir_next = false, is_cmd = true;
     int words = 0;                                  // bu boru aşamasındaki kelime sayısı
+    char saved = line[line_pos];
+    line[line_pos] = '\0';                         // imlece kadar olan kısım tamamlanır
     for (const char *s = line; *s; ) {
         if (!in_word) {
             if (*s == ' ' || *s == '\t') { s++; continue; }
@@ -584,6 +656,7 @@ static void complete(void) {
             word[wl++] = *s++;
         }
     }
+    line[line_pos] = saved;
     if (!in_word) { wl = 0; is_cmd = words == 0 && !redir_next; }
     word[wl] = '\0';
 
@@ -693,6 +766,7 @@ static bool run_internal(int argc, char **argv) {
 #define MAX_STAGES 6
 
 static void run_pipeline(char **tok, int ntok) {
+    ctrl_c_pressed();                 // istemde basılmış eski Ctrl+C bu komutları kesmesin
     char **stage_argv[MAX_STAGES + 1];
     int stage_argc[MAX_STAGES + 1], n = 0;
     char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
