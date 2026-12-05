@@ -397,6 +397,17 @@ def kabuk(t):
     expect_in("1 satır", vm.run("cal /yok.wav 2>&1 | say"))
     vm.run("cal /yok.wav > /tmp/o.txt 2>&1")
     expect_in("cal:", vm.run("cat /tmp/o.txt"))
+    # Tab tamamlama: dosya yolu, boşluklu ad (kaçışlanır), tırnak içi, borudan sonra komut adı, liste
+    expect_in("çılgın şöför", vm.run("cat /tmp/a/b/x.t\t"))
+    expect_in("içerik", vm.run("cat /ev/a\tnot\t"))
+    expect_in("içerik", vm.run("cat '/ev/a (2)/n\t"))
+    expect(vm.run("cat /tmp/s.txt | sir\t").split()[:3] == ["armut", "muz", "zeytin"], "boru sonrası komut tamamlama")
+    start = len(vm.text())
+    vm.send("ls /tmp/\t")
+    vm.wait_for("s.txt", 10, start)
+    shown = vm.text()[start:]
+    expect("a/" in shown and "h.txt" in shown, f"Tab listesi eksik:\n{shown}")
+    vm.ctrl_c()
     # Ctrl+C ile uzun süren programı durdur
     start = len(vm.text())
     vm.send("yuk 900000000\r")

@@ -54,6 +54,8 @@ static void set_line(const char *s) {
     write(line, line_len);
 }
 
+static void complete(void);         // Tab tamamlama (aşağıda)
+
 // false: Ctrl+C ile iptal
 static bool read_line(void) {
     line_len = 0;
@@ -68,6 +70,8 @@ static bool read_line(void) {
             do line_len--; while (line_len > 0 && ((unsigned char)line[line_len] & 0xC0) == 0x80);
             line[line_len] = '\0';
             write("\b", 1);
+        } else if (k == '\t') {
+            complete();
         } else if (k == 12) {                       // Ctrl+L
             char *a[] = { "clear" };
             kcmd(a, 1);
@@ -396,6 +400,7 @@ static const char *builtins[][2] = {
     { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
     { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
     { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
+    { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },
     { "history", "komut geçmişi" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
@@ -451,6 +456,179 @@ static bool program_path(const char *name, char *path, size_t size) {
         if (stat(path, &st) == 0 && !st.type) return true;
     }
     return false;
+}
+
+// ---- Tab tamamlama ----------------------------------------------------------------
+// Satırın sonundaki kelimeyi tamamlar. Boru/satır başındaki ilk kelime komut adıdır (kabuk komutları,
+// /bin, /programlar, çekirdek komutları); diğerleri (ve '/' içeren ilk kelime) dosya yoludur.
+// Tek eşleşme: tamamlanır, ardından dizinse '/', dosyaysa boşluk. Çok eşleşme: ortak önek eklenir;
+// eklenecek bir şey kalmamışsa seçenekler listelenir. Eklenen metin tırnak durumuna göre kaçışlanır.
+#define MAX_MATCH 160
+static char matches[MAX_MATCH][64];
+static bool match_dir[MAX_MATCH];
+static int nmatch;
+
+static void add_match(const char *name, bool dir, const char *prefix, size_t plen) {
+    if (nmatch >= MAX_MATCH || strncmp(name, prefix, plen)) return;
+    if (name[0] == '.' && (plen == 0 || prefix[0] != '.')) return;    // gizli dosyalar: '.' yazılırsa
+    for (int i = 0; i < nmatch; i++) if (!strcmp(matches[i], name)) return;
+    snprintf(matches[nmatch], sizeof matches[0], "%s", name);
+    match_dir[nmatch++] = dir;
+}
+
+static bool insert_text(const char *s, size_t n) {
+    if (line_len + n > LINE_MAX) return false;
+    memcpy(line + line_len, s, n);
+    line_len += n;
+    line[line_len] = '\0';
+    write(s, n);
+    return true;
+}
+
+// Tamamlanan metni, kelimenin o anki tırnak durumuna uygun yazar
+static void insert_escaped(const char *s, size_t n, char quote) {
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        bool esc = quote == '"' ? (c == '"' || c == '\\')
+                 : !quote && (c == ' ' || c == '\'' || c == '"' || c == '\\' || c == '|' || c == '>' || c == '&');
+        if (esc && !insert_text("\\", 1)) return;
+        if (!insert_text(&c, 1)) return;
+    }
+}
+
+static void add_commands(const char *prefix, size_t plen) {
+    for (size_t i = 0; i < NUM_BUILTINS; i++) {
+        const char *b = builtins[i][0];
+        if (b[0] >= 'a' && b[0] <= 'z' && !strchr(b, ' ')) add_match(b, false, prefix, plen);
+    }
+    static struct anka_dirent e[96];
+    static const char *dirs[] = { "/bin", "/programlar" };
+    for (int d = 0; d < 2; d++) {
+        long n = readdir(dirs[d], e, 96);
+        for (long i = 0; i < n; i++) if (!e[i].type) add_match(e[i].name, false, prefix, plen);
+    }
+    static char list[4096];
+    if (kcmd_list(list, sizeof list) < 0) return;
+    for (char *p = list; *p; ) {
+        char *tab = strchr(p, '\t'), *nl = strchr(p, '\n');
+        if (!tab || !nl) break;
+        *tab = '\0';
+        add_match(p, false, prefix, plen);
+        p = nl + 1;
+    }
+}
+
+static void list_matches(void) {
+    for (int i = 1; i < nmatch; i++)                 // ada göre sırala
+        for (int j = i; j > 0 && strcmp(matches[j - 1], matches[j]) > 0; j--) {
+            char t[64]; bool td = match_dir[j];
+            memcpy(t, matches[j], 64); memcpy(matches[j], matches[j - 1], 64); memcpy(matches[j - 1], t, 64);
+            match_dir[j] = match_dir[j - 1]; match_dir[j - 1] = td;
+        }
+    size_t w = 0;
+    for (int i = 0; i < nmatch; i++) { size_t l = utf8_len(matches[i]) + match_dir[i]; if (l > w) w = l; }
+    w += 2;
+    int per_row = (int)(78 / w);
+    if (per_row < 1) per_row = 1;
+    write("\n", 1);
+    for (int i = 0; i < nmatch; i++) {
+        if (match_dir[i]) color(RENK_YOL);
+        bool last = i % per_row == per_row - 1 || i == nmatch - 1;
+        if (last) printf("%s%s\n", matches[i], match_dir[i] ? "/" : "");
+        else print_padded(matches[i], match_dir[i] ? "/" : "", w);
+        color(RENK_NORMAL);
+    }
+    prompt();
+    write(line, line_len);
+}
+
+static void complete(void) {
+    // Satırı tokenize gibi gez: son kelimenin tırnaksız hâli, tırnak durumu ve komut yeri mi
+    static char word[LINE_MAX + 1];
+    size_t wl = 0;
+    char quote = 0;
+    bool in_word = false, redir_next = false, is_cmd = true;
+    int words = 0;                                  // bu boru aşamasındaki kelime sayısı
+    for (const char *s = line; *s; ) {
+        if (!in_word) {
+            if (*s == ' ' || *s == '\t') { s++; continue; }
+            if (*s == '|') { words = 0; redir_next = false; s++; continue; }
+            if (*s == '>') { redir_next = true; s += s[1] == '>' ? 2 : 1; continue; }
+            if (s[0] == '2' && s[1] == '>') {
+                if (s[2] == '&' && s[3] == '1') s += 4;
+                else { redir_next = true; s += s[2] == '>' ? 3 : 2; }
+                continue;
+            }
+            if (*s == '&' && (s[1] == ' ' || !s[1])) { s++; continue; }
+            in_word = true;
+            wl = 0;
+            is_cmd = words == 0 && !redir_next;
+            if (!redir_next) words++;
+            redir_next = false;
+        }
+        if (quote == '\'') {
+            if (*s == '\'') quote = 0; else word[wl++] = *s;
+            s++;
+        } else if (quote == '"') {
+            if (*s == '\\' && (s[1] == '"' || s[1] == '\\')) { word[wl++] = s[1]; s += 2; continue; }
+            if (*s == '"') quote = 0; else word[wl++] = *s;
+            s++;
+        } else if (word_end(s)) {
+            in_word = false;
+        } else if (*s == '\'' || *s == '"') {
+            quote = *s++;
+        } else if (*s == '\\' && s[1]) {
+            word[wl++] = s[1];
+            s += 2;
+        } else {
+            word[wl++] = *s++;
+        }
+    }
+    if (!in_word) { wl = 0; is_cmd = words == 0 && !redir_next; }
+    word[wl] = '\0';
+
+    nmatch = 0;
+    const char *base = word;
+    if (is_cmd && !strchr(word, '/')) {
+        add_commands(word, wl);
+    } else {
+        char dir[LINE_MAX + 1];
+        char *slash = strrchr(word, '/');
+        if (slash) {
+            size_t dl = (size_t)(slash - word);
+            memcpy(dir, word, dl ? dl : 1);
+            dir[dl ? dl : 1] = '\0';
+            base = slash + 1;
+        } else {
+            snprintf(dir, sizeof dir, ".");
+        }
+        static struct anka_dirent e[MAX_MATCH];
+        long n = readdir(dir, e, MAX_MATCH);
+        size_t bl = strlen(base);
+        for (long i = 0; i < n; i++)
+            add_match(e[i].name, e[i].type != 0, base, bl);
+    }
+    if (nmatch == 0) return;
+
+    size_t bl = strlen(base), common = strlen(matches[0]);
+    for (int i = 1; i < nmatch; i++) {
+        size_t j = 0;
+        while (j < common && matches[i][j] == matches[0][j]) j++;
+        common = j;
+    }
+    while (common > bl && ((unsigned char)matches[0][common] & 0xC0) == 0x80) common--;  // UTF-8 ortasında kesme
+    if (nmatch == 1) {
+        insert_escaped(matches[0] + bl, common - bl, quote);
+        if (match_dir[0]) insert_text("/", 1);
+        else {
+            if (quote) insert_text(&quote, 1);
+            insert_text(" ", 1);
+        }
+    } else if (common > bl) {
+        insert_escaped(matches[0] + bl, common - bl, quote);
+    } else {
+        list_matches();
+    }
 }
 
 // Kabuk komutu ya da çekirdek komutu çalıştırır; ikisi de değilse false
