@@ -136,6 +136,10 @@ build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o bui
 	$(AR) rcs $@ $^
 
 USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))
+# Çok dosyalı programlar: user/programs/<ad>/*.c -> build/bin/<ad> (ör. kabuk)
+PROG_DIRS := $(patsubst user/programs/%/,%,$(sort $(dir $(wildcard user/programs/*/*.c))))
+USER_PROGS += $(addprefix build/bin/,$(PROG_DIRS))
+-include $(wildcard build/user/pd/*/*.d)
 -include $(wildcard build/user/*.d)
 
 build/user/crt0.o: user/lib/crt0.S
@@ -154,6 +158,16 @@ build/bin/%: build/user/prog_%.o $(USER_LIB) user/linker.ld
 	@mkdir -p build/bin
 	$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld \
 		build/user/crt0.o $< --start-group build/user/libanka.a build/user/libbearssl.a --end-group -o $@
+build/user/pd/%.o: user/programs/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+define MULTI_PROG
+build/bin/$(1): $(patsubst user/programs/%.c,build/user/pd/%.o,$(wildcard user/programs/$(1)/*.c)) $$(USER_LIB) user/linker.ld
+	@mkdir -p build/bin
+	$$(LD) -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T user/linker.ld \
+		build/user/crt0.o $$(filter build/user/pd/%,$$^) --start-group build/user/libanka.a build/user/libbearssl.a --end-group -o $$@
+endef
+$(foreach d,$(PROG_DIRS),$(eval $(call MULTI_PROG,$(d))))
 
 # --- Paketler (kur ile ağdan kurulan programlar): paketler/kaynak/*.c -> paketler/<ad> + dizin.txt ---
 # İkili dosyalar repoya eklenir: kur onları GitHub'dan (raw.githubusercontent.com) HTTPS ile indirir.

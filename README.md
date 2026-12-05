@@ -243,7 +243,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `user/lib/gfx.c` | Kullanıcı tarafı pencere ve çizim (tuval, daire, metin; font kernel ile ortak) |
 | `user/lib/tls.c` | TLS istemcisi: BearSSL'i TCP sistem çağrılarına bağlar |
 | `user/` | Kullanıcı kütüphanesi (`anka.h`, `crt0.S`, libc, `malloc`) ve programlar |
-| `user/programs/kabuk.c` | Kullanıcı modundaki kabuk (açılışta başlatılır) |
+| `user/programs/kabuk/` | Kullanıcı modundaki kabuk (açılışta başlatılır): `satir.c` düzenleme ve Tab, `ayristir.c` kelimeler/değişkenler, `komutlar.c`, `boru.c`, `betik.c` (dosyaların görevi `kabuk.h`'de). Klasördeki program tek ikiliye derlenir |
 | `rootfs/` | initrd içeriği: ilk açılışta diske yazılan varsayılan dosyalar |
 | `kernel/src/net/` | Ağ: `e1000.c`, `rtl8139.c`, `rtl8169.c` sürücüler (`struct nic_ops`), `net.c` Ethernet/ARP/IP/ICMP/UDP, `dhcp.c`, `dns.c`, `tcp.c` |
 | `kernel/src/lib.c` | `memcpy`/`memset` vb. (libc yok) |

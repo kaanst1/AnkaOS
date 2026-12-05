@@ -1,0 +1,146 @@
+// kabuk: boru hatları ve yönlendirmeler.
+#include "kabuk.h"
+
+// ---- boru hatları: a | b | c > dosya ---------------------------------------------
+// İlk aşama kabuk/çekirdek komutu ya da program olabilir; sonrakiler /bin programları olmalı.
+// "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır.
+
+#define MAX_STAGES 6
+
+void run_pipeline(char **tok, int ntok) {
+    ctrl_c_pressed();                 // istemde basılmış eski Ctrl+C bu komutları kesmesin
+    last_status = 2;                  // sözdizimi hatasıyla erken dönülürse
+    char **stage_argv[MAX_STAGES + 1];
+    int stage_argc[MAX_STAGES + 1], n = 0;
+    char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
+
+    // Standart hata yönlendirmeleri (hattın herhangi bir yerinde, tüm hatta uygulanır)
+    const char *err_file = NULL;
+    bool err_app = false, err_to_out = false;
+    int m = 0;
+    for (int i = 0; i < ntok; i++) {
+        if (tok[i] == op_err || tok[i] == op_err_app) {
+            if (i + 1 >= ntok || is_op(tok[i + 1])) { eprintf("Kullanım: komut 2> dosya\n"); return; }
+            err_file = tok[i + 1];
+            err_app = tok[i] == op_err_app;
+            i++;
+            continue;
+        }
+        if (tok[i] == op_err_out) { err_to_out = true; continue; }
+        if (tok[i] == op_bg) { eprintf("kabuk: & boru hattı ve yönlendirmelerle birlikte desteklenmiyor\n"); return; }
+        tok[m++] = tok[i];
+    }
+    ntok = m;
+    if (!ntok) { eprintf("Boru hattı sözdizimi hatası\n"); return; }
+
+    // Aşamalara böl ve sondaki yönlendirmeyi ayır
+    int start = 0;
+    for (int i = 0; i <= ntok; i++) {
+        bool end = i == ntok || tok[i] == op_pipe || tok[i] == op_out || tok[i] == op_app;
+        if (!end) continue;
+        if (i == start || n == MAX_STAGES) { printf("Boru hattı sözdizimi hatası\n"); return; }
+        stage_argv[n] = &tok[start];
+        stage_argc[n++] = i - start;
+        if (i < ntok && (tok[i] == op_out || tok[i] == op_app)) {
+            if (i + 2 != ntok) { eprintf("Kullanım: komut > dosya (dosya adı en sonda)\n"); return; }
+            yaz_argv[1] = tok[i + 1];
+            yaz_argv[2] = tok[i] == op_app ? "-a" : NULL;
+            stage_argv[n] = yaz_argv;
+            stage_argc[n++] = tok[i] == op_app ? 3 : 2;
+            break;
+        }
+        start = i + 1;
+    }
+
+    char paths[MAX_STAGES + 1][300];
+    bool internal0 = !program_path(stage_argv[0][0], paths[0], sizeof paths[0]);
+    for (int i = 1; i < n; i++) {
+        if (!program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
+            color(RENK_KIRMIZI);
+            printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları program olmalı\n", stage_argv[i][0]);
+            color(RENK_NORMAL);
+            return;
+        }
+    }
+
+    int pipes[MAX_STAGES][2];
+    for (int i = 0; i < n - 1; i++) {
+        if (pipe(pipes[i]) < 0) { printf("pipe oluşturulamadı\n"); return; }
+    }
+    // 2> dosya: hata çıktısını bir 'yaz' sürecine boru ile ver; aşamalar kabuğun stderr'ini devralır
+    int ep[2] = { -1, -1 };
+    int prev_err = -100;              // geri yüklenecek hata çıktısı (betik kendi 2> altında olabilir)
+    long err_pid = -1;
+    if (err_file) {
+        char yp[300];
+        char *ea[4] = { "yaz", (char *)err_file, err_app ? "-a" : NULL, NULL };
+        if (!program_path("yaz", yp, sizeof yp) || pipe(ep) < 0) { eprintf("kabuk: 2> için boru kurulamadı\n"); return; }
+        err_pid = spawn_io(yp, ea, err_app ? 3 : 2, ep[0], -1);
+        close(ep[0]);
+        if (err_pid < 0) { close(ep[1]); error("yaz", err_file, err_pid); return; }
+        prev_err = set_stderr(ep[1]);
+    } else if (err_to_out) {
+        prev_err = set_stderr(-2);
+    }
+
+    long pids[MAX_STAGES + 1];
+    int codes[MAX_STAGES + 1] = { 0 };
+    int alive = 0;
+    for (int i = internal0 ? 1 : 0; i < n; i++) {
+        int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
+        // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
+        char *args[MAX_ARGS + 2];
+        int ac = stage_argc[i] < MAX_ARGS ? stage_argc[i] : MAX_ARGS;
+        const char *xpath;
+        ac = exec_argv(paths[i], stage_argv[i], ac, args, &xpath);
+        pids[i] = spawn_io(xpath, args, ac, in, out);
+        if (pids[i] < 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
+        else alive++;
+    }
+    // Çocuklara verilen uçların kendi kopyalarını kapat: yoksa okuyanlar hiç EOF görmez
+    for (int i = 0; i < n - 1; i++) {
+        close(pipes[i][0]);
+        if (!(internal0 && i == 0)) close(pipes[i][1]);
+    }
+    if (internal0) {
+        int out = n > 1 ? pipes[0][1] : -1;
+        int prev_out = out >= 0 ? set_stdout(out) : -100;
+        if (!run_internal(stage_argc[0], stage_argv[0])) {
+            last_status = 127;
+            color(RENK_KIRMIZI); eprintf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
+        }
+        codes[0] = last_status;
+        if (prev_out != -100) set_stdout(prev_out);
+        if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
+    }
+    if (prev_err != -100) set_stderr(prev_err);
+    if (ep[1] >= 0) close(ep[1]);     // hata borusunun kabuktaki ucu: aşamalar bitince 'yaz' EOF görür
+
+    // Hepsini bekle; Ctrl+C hepsini durdurur
+    bool interrupted = false;
+    bool done[MAX_STAGES + 1] = { false };
+    while (alive > 0) {
+        if (!interrupted && ctrl_c_pressed()) {
+            interrupted = true;
+            for (int i = 0; i < n; i++) if (!done[i] && !(internal0 && i == 0) && pids[i] > 0) kill(pids[i]);
+        }
+        for (int i = internal0 ? 1 : 0; i < n; i++) {
+            if (done[i] || pids[i] < 0) continue;
+            long r = wait_pid(pids[i], false);
+            if (r == E_CALISIYOR) continue;
+            done[i] = true;
+            codes[i] = (int)r;
+            alive--;
+        }
+        if (alive) sleep_ms(5);
+    }
+    if (err_pid > 0) wait_pid(err_pid, true);    // hata dosyası tamamen yazılsın
+    if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
+    int last = codes[n - 1];
+    last_status = interrupted ? 130 : last;
+    if (interrupted) aborted = true;
+    if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
+        color(RENK_SOLUK); eprintf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
+    }
+}
+

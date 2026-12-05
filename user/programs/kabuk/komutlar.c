@@ -1,0 +1,468 @@
+// kabuk: kabuğun kendi komutları, program başlatma ve yardım.
+#include "kabuk.h"
+
+// ---- dosya komutları -------------------------------------------------------------
+
+void print_padded(const char *s, const char *suffix, size_t width) {
+    printf("%s%s", s, suffix);
+    for (size_t n = utf8_len(s) + utf8_len(suffix); n < width; n++) write(" ", 1);
+}
+
+static void print_mtime(uint64_t mtime) {
+    struct anka_time t;
+    unix_to_time(mtime, &t);
+    color(RENK_SOLUK);
+    printf("%02u.%02u %02u:%02u", t.day, t.month, t.hour, t.minute);
+    color(RENK_NORMAL);
+}
+
+static void cmd_ls(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : ".";
+    struct anka_stat st;
+    long r = stat(path, &st);
+    if (r < 0) { error("ls", path, r); return; }
+    if (!st.type) {
+        printf("  "); print_padded(path, "", 28); printf(" %8lu B  ", st.size); print_mtime(st.mtime); printf("\n");
+        return;
+    }
+    struct anka_dirent *e = malloc(256 * sizeof *e);
+    if (!e) return;
+    long n = readdir(path, e, 256);
+    for (long i = 0; i < n; i++) {
+        printf("  ");
+        if (e[i].type) {
+            color(RENK_MAVI); print_padded(e[i].name, "/", 28); color(RENK_NORMAL);
+            printf(" %8s    ", "dizin");
+        } else {
+            print_padded(e[i].name, "", 28);
+            printf(" %8lu B  ", e[i].size);
+        }
+        print_mtime(e[i].mtime);
+        printf("\n");
+    }
+    if (n == 0) { color(RENK_SOLUK); printf("  (boş)\n"); color(RENK_NORMAL); }
+    free(e);
+}
+
+static void cmd_cat(int argc, char **argv) {
+    if (argc < 2) { eprintf("Kullanım: cat dosya\n"); return; }
+    for (int i = 1; i < argc; i++) {
+        struct anka_stat st;
+        long r = stat(argv[i], &st);
+        if (r == 0 && st.type) r = E_DIZIN;
+        if (r < 0) { error("cat", argv[i], r); continue; }
+        char *buf = malloc(st.size + 1);
+        if (!buf) { error("cat", argv[i], E_BELLEK); continue; }
+        long n = file_read(argv[i], buf, st.size);
+        if (n > 0) {
+            write(buf, (size_t)n);
+            if (buf[n - 1] != '\n') write("\n", 1);
+        }
+        free(buf);
+    }
+}
+
+static void cmd_echo(int argc, char **argv) {
+    int redir = -1;
+    for (int i = 1; i < argc; i++)
+        if (argv[i] == op_out || argv[i] == op_app) { redir = i; break; }
+    int end = redir < 0 ? argc : redir;
+    char out[LINE_MAX + 2];
+    size_t n = 0;
+    for (int i = 1; i < end; i++) {
+        size_t l = strlen(argv[i]);
+        memcpy(out + n, argv[i], l);
+        n += l;
+        if (i + 1 < end) out[n++] = ' ';
+    }
+    out[n++] = '\n';
+    if (redir < 0) { write(out, n); return; }
+    if (redir + 1 >= argc) { eprintf("Kullanım: echo metin > dosya\n"); return; }
+    long r = file_write(argv[redir + 1], out, n, argv[redir] == op_app);
+    if (r < 0) error("echo", argv[redir + 1], r);
+}
+
+static void cmd_cp(int argc, char **argv) {
+    if (argc != 3) { eprintf("Kullanım: cp kaynak hedef\n"); return; }
+    struct anka_stat st, dst;
+    long r = stat(argv[1], &st);
+    if (r == 0 && st.type) r = E_DIZIN;
+    if (r < 0) { error("cp", argv[1], r); return; }
+    char target[300];
+    if (stat(argv[2], &dst) == 0 && dst.type) {     // hedef dizin: içine aynı adla
+        const char *base = argv[1];
+        for (const char *p = argv[1]; *p; p++) if (*p == '/' && p[1]) base = p + 1;
+        snprintf(target, sizeof target, "%s/%s", argv[2], base);
+    } else {
+        snprintf(target, sizeof target, "%s", argv[2]);
+    }
+    char *buf = malloc(st.size + 1);
+    if (!buf) { error("cp", argv[1], E_BELLEK); return; }
+    long n = file_read(argv[1], buf, st.size);
+    r = file_write(target, buf, n > 0 ? (size_t)n : 0, false);
+    if (r < 0) error("cp", target, r);
+    free(buf);
+}
+
+static void tree_walk(const char *path, char *prefix, size_t plen, int *dirs, int *files) {
+    struct anka_dirent *e = malloc(128 * sizeof *e);
+    if (!e) return;
+    long n = readdir(path, e, 128);
+    for (long i = 0; i < n; i++) {
+        bool last = i == n - 1;
+        color(RENK_SOLUK);
+        printf("%s%s", prefix, last ? "`-- " : "|-- ");
+        if (e[i].type) {
+            color(RENK_MAVI); printf("%s/\n", e[i].name); color(RENK_NORMAL);
+            (*dirs)++;
+            if (plen + 4 < 120) {
+                memcpy(prefix + plen, last ? "    " : "|   ", 5);
+                char sub[300];
+                snprintf(sub, sizeof sub, "%s/%s", path, e[i].name);
+                tree_walk(sub, prefix, plen + 4, dirs, files);
+                prefix[plen] = '\0';
+            }
+        } else {
+            color(RENK_NORMAL); printf("%s", e[i].name);
+            color(RENK_SOLUK); printf("  (%lu B)\n", e[i].size);
+            color(RENK_NORMAL);
+            (*files)++;
+        }
+    }
+    free(e);
+}
+
+static void cmd_tree(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : ".";
+    struct anka_stat st;
+    long r = stat(path, &st);
+    if (r == 0 && !st.type) r = E_DIZIN_DEGIL;
+    if (r < 0) { error("tree", path, r); return; }
+    char full[256];
+    if (!strcmp(path, ".")) getcwd(full, sizeof full); else snprintf(full, sizeof full, "%s", path);
+    color(RENK_MAVI); printf("%s\n", full); color(RENK_NORMAL);
+    char prefix[128] = "";
+    int dirs = 0, files = 0;
+    tree_walk(path, prefix, 0, &dirs, &files);
+    printf("%d dizin, %d dosya\n", dirs, files);
+}
+
+// ---- süreçler -------------------------------------------------------------------
+
+static void cmd_ps(void) {
+    static const char *states[] = { "hazır", "çalışıyor", "uyuyor", "bitti", "askıda" };
+    struct anka_task t[48];
+    long n = ps(t, 48);
+    color(RENK_SOLUK);
+    printf("  %-4s %-12s %-6s %-10s %10s\n", "ID", "AD", "MOD", "DURUM", "CPU (ms)");
+    color(RENK_NORMAL);
+    for (long i = 0; i < n; i++) {
+        printf("  %-4lu %-12s %-6s ", t[i].id, t[i].name, t[i].is_user ? "ring3" : "kernel");
+        print_padded(t[i].state < 5 ? states[t[i].state] : "?", "", 10);
+        printf(" %10lu\n", t[i].cpu_ms);
+    }
+    printf("  %ld görev\n", n);
+}
+
+void check_jobs(void) {
+    for (int i = 0; i < MAX_JOBS; i++) {
+        if (!jobs[i].used) continue;
+        long code = wait_pid(jobs[i].pid, false);
+        if (code == E_CALISIYOR) continue;
+        color(RENK_SOLUK);
+        printf("[iş %d] bitti: %s (#%ld, çıkış kodu %ld)\n", jobs[i].num, jobs[i].name, jobs[i].pid, code);
+        color(RENK_NORMAL);
+        jobs[i].used = false;
+    }
+}
+
+static void cmd_jobs(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_JOBS; i++) {
+        if (!jobs[i].used) continue;
+        printf("  [iş %d] #%ld  %s\n", jobs[i].num, jobs[i].pid, jobs[i].name);
+        n++;
+    }
+    if (!n) printf("  arka planda iş yok\n");
+}
+
+
+
+// test / [ ... ]: 0 doğru, 1 yanlış, 2 kullanım hatası
+static int cmd_test(int argc, char **argv) {
+    if (!strcmp(argv[0], "[")) {
+        if (strcmp(argv[argc - 1], "]")) { eprintf("[: kapanış ']' eksik\n"); return 2; }
+        argc--;
+    }
+    char **a = argv + 1;
+    int n = argc - 1;
+    bool neg = false;
+    if (n > 0 && !strcmp(a[0], "!")) { neg = true; a++; n--; }
+    bool r;
+    struct anka_stat st;
+    if (n == 0) r = false;
+    else if (n == 1) r = a[0][0] != '\0';
+    else if (n == 2) {
+        if (!strcmp(a[0], "-z")) r = !a[1][0];
+        else if (!strcmp(a[0], "-n")) r = a[1][0] != '\0';
+        else if (!strcmp(a[0], "-e")) r = stat(a[1], &st) == 0;
+        else if (!strcmp(a[0], "-f")) r = stat(a[1], &st) == 0 && !st.type;
+        else if (!strcmp(a[0], "-d")) r = stat(a[1], &st) == 0 && st.type;
+        else { eprintf("test: bilinmeyen işleç: %s\n", a[0]); return 2; }
+    } else if (n == 3) {
+        const char *op = a[1];
+        long x = atoi(a[0]), y = atoi(a[2]);
+        if (!strcmp(op, "=") || !strcmp(op, "==")) r = !strcmp(a[0], a[2]);
+        else if (!strcmp(op, "!=")) r = strcmp(a[0], a[2]) != 0;
+        else if (!strcmp(op, "-eq")) r = x == y;
+        else if (!strcmp(op, "-ne")) r = x != y;
+        else if (!strcmp(op, "-lt")) r = x < y;
+        else if (!strcmp(op, "-le")) r = x <= y;
+        else if (!strcmp(op, "-gt")) r = x > y;
+        else if (!strcmp(op, "-ge")) r = x >= y;
+        else { eprintf("test: bilinmeyen işleç: %s\n", op); return 2; }
+    } else { eprintf("test: çok fazla argüman\n"); return 2; }
+    return r != neg ? 0 : 1;
+}
+
+// ELF değilse (betik) /bin/kabuk ile çalıştırılır: kabuk <dosya> <argümanlar>. out en az argc+1 yer.
+int exec_argv(const char *path, char **argv, int argc, char **out, const char **exec_path) {
+    char h[4];
+    long n = file_read(path, h, 4);
+    if (n == 4 && !memcmp(h, "\x7f" "ELF", 4)) {
+        for (int i = 0; i < argc; i++) out[i] = argv[i];
+        *exec_path = path;
+        return argc;
+    }
+    out[0] = "kabuk";
+    out[1] = (char *)path;
+    if (argc > MAX_ARGS) argc = MAX_ARGS;
+    for (int i = 1; i < argc; i++) out[i + 1] = argv[i];
+    *exec_path = "/bin/kabuk";
+    return argc + 1;
+}
+
+// /bin/<ad>, /programlar/<ad> (kur ile kurulanlar) ya da yol: programı başlat
+static bool run_program(int argc, char **argv, bool background) {
+    char path[300];
+    if (!program_path(argv[0], path, sizeof path)) return false;
+
+    char *xargv[MAX_ARGS + 2];
+    const char *xpath;
+    int xargc = exec_argv(path, argv, argc, xargv, &xpath);
+    long pid = spawn(xpath, xargv, xargc);
+    if (pid < 0) { error(argv[0], "başlatılamadı", pid); last_status = 126; return true; }
+    last_status = 0;
+    if (background) {
+        int slot = -1;
+        for (int i = 0; i < MAX_JOBS; i++) if (!jobs[i].used) { slot = i; break; }
+        if (slot < 0) { printf("Çok fazla arka plan işi; bu iş beklenmeden çalışacak\n"); return true; }
+        jobs[slot] = (struct job){ pid, ++job_serial, "", true };
+        snprintf(jobs[slot].name, sizeof jobs[slot].name, "%s", argv[0]);
+        color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", job_serial, pid); color(RENK_NORMAL);
+        return true;
+    }
+    long code = wait_pid(pid, true);
+    last_status = (int)code;
+    if (code == 130) { printf("^C\n"); aborted = true; }
+    if (code != 0 && code != 130) {
+        color(RENK_SOLUK); eprintf("[%s çıkış kodu %ld]\n", argv[0], code); color(RENK_NORMAL);
+    }
+    return true;
+}
+
+// ---- yardım --------------------------------------------------------------------
+
+const char *builtins[][2] = {
+    { "help",    "bu yardım" },
+    { "ls",      "dizin içeriği: ls [yol]" },
+    { "cd",      "dizin değiştir: cd [yol]" },
+    { "pwd",     "bulunduğun dizin" },
+    { "cat",     "dosya içeriği" },
+    { "tree",    "dizin ağacı" },
+    { "echo",    "yaz: echo metin [> dosya | >> dosya]" },
+    { "mkdir",   "dizin oluştur: mkdir [-p] yol" },
+    { "touch",   "boş dosya" },
+    { "cp",      "kopyala: cp kaynak hedef" },
+    { "rm",      "sil: rm [-r] yol" },
+    { "ps",      "görevler" },
+    { "kill",    "görevi durdur: kill <id>" },
+    { "jobs",    "arka plan işleri (program & ile başlatılır)" },
+    { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
+    { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
+    { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
+    { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },
+    { "Oklar",   "← → Home End ile satırda gezin; Del sil, Ctrl+U/K başa/sona kadar sil, ↑ ↓ geçmiş" },
+    { "; && ||", "zincir: a ; b (sırayla), a && b (a başarılıysa), a || b (a başarısızsa)" },
+    { "AD=değer", "değişken: A=5; echo $A ${A}; $? son çıkış kodu, ~ = $EV; set, unset AD" },
+    { "set",     "değişkenleri listele" },
+    { "export",  "ortama koy (programlar görür): export AD=değer; A=1 program (sadece o komuta)" },
+    { "unset",   "değişkeni sil: unset AD" },
+    { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
+    { "if",      "if [ -d /ev ]; then ...; elif ...; else ...; fi" },
+    { "for",     "for x in a b $L; do ...; done; while/until koşul; do ...; done; break, continue" },
+    { "test",    "[ -e/-f/-d yol ], [ -z/-n s ], [ a = b ], [ 5 -lt 7 ] (-eq -ne -le -gt -ge), ! ile değil" },
+    { "$(..)",   "komut çıktısı: n=$(ls | say), for f in $(ls /ev); do ...; done" },
+    { "$((..))", "aritmetik: i=$((i + 1)), $(( (2+3)*4 % 7 )), karşılaştırma 1/0" },
+    { "Betik",   "kabuk dosya.sh a b ($0 $1 $# $@, shift, exit n) ya da doğrudan: /ev/b.sh; kabuk -c 'komut'" },
+    { "source",  "dosyayı bu kabukta çalıştır: source dosya (ya da . dosya)" },
+    { "history", "komut geçmişi" },
+    { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
+};
+const size_t num_builtins = sizeof builtins / sizeof builtins[0];
+
+static void cmd_help(void) {
+    color(RENK_TURUNCU); printf("Kabuk komutları (ring 3)\n"); color(RENK_NORMAL);
+    for (size_t i = 0; i < num_builtins; i++) {
+        color(RENK_TURUNCU); printf("  %-9s", builtins[i][0]); color(RENK_NORMAL);
+        printf("%s\n", builtins[i][1]);
+    }
+    color(RENK_TURUNCU); printf("Programlar (/bin)\n  "); color(RENK_NORMAL);
+    static struct anka_dirent e[64];
+    long n = readdir("/bin", e, 64);
+    for (long i = 0; i < n; i++) printf("%s ", e[i].name);
+    printf("\n");
+    n = readdir("/programlar", e, 64);
+    if (n > 0) {
+        color(RENK_TURUNCU); printf("Kurulan programlar (/programlar, kur)\n  "); color(RENK_NORMAL);
+        for (long i = 0; i < n; i++) printf("%s ", e[i].name);
+        printf("\n");
+    }
+    color(RENK_TURUNCU); printf("Çekirdek komutları\n"); color(RENK_NORMAL);
+    static char list[4096];
+    kcmd_list(list, sizeof list);
+    for (char *p = list; *p; ) {
+        char *tab = strchr(p, '\t'), *nl = strchr(p, '\n');
+        if (!tab || !nl) break;
+        *tab = '\0';
+        *nl = '\0';
+        bool dup = false;
+        for (size_t i = 0; i < num_builtins; i++) if (!strcmp(p, builtins[i][0])) dup = true;
+        if (!dup) {
+            color(RENK_MAVI); printf("  %-9s", p); color(RENK_NORMAL);
+            printf("%s\n", tab + 1);
+        }
+        p = nl + 1;
+    }
+}
+
+// ---- çalıştırma ------------------------------------------------------------------
+
+// Arama sırası: /bin (sistem), /programlar (kur ile kurulanlar; diske kaydedilir)
+const char *const prog_dirs[NUM_PROG_DIRS] = { "/bin", "/programlar" };
+
+bool program_path(const char *name, char *path, size_t size) {
+    struct anka_stat st;
+    if (strchr(name, '/')) {
+        snprintf(path, size, "%s", name);
+        return stat(path, &st) == 0 && !st.type;
+    }
+    for (int i = 0; i < NUM_PROG_DIRS; i++) {
+        snprintf(path, size, "%s/%s", prog_dirs[i], name);
+        if (stat(path, &st) == 0 && !st.type) return true;
+    }
+    return false;
+}
+
+// Kabuk komutu ya da çekirdek komutu çalıştırır; ikisi de değilse false
+
+bool execute(int argc, char **argv) {
+    const char *c = argv[0];
+    bool background = false;
+    if (argc > 1 && argv[argc - 1] == op_bg) { background = true; argc--; }
+
+    if (!strcmp(c, "exit") || !strcmp(c, "çık")) {
+        if (argc > 1) last_status = atoi(argv[1]);
+        exit_requested = true;
+        return false;
+    }
+    char path[300];
+    if (program_path(c, path, sizeof path)) { run_program(argc, argv, background); return true; }
+    if (!run_internal(argc, argv)) {
+        last_status = 127;
+        color(RENK_KIRMIZI); eprintf("Bilinmeyen komut: %s", c); color(RENK_NORMAL);
+        eprintf(" (help)\n");
+    }
+    return true;
+}
+
+bool run_internal(int argc, char **argv) {
+    const char *c = argv[0];
+    last_status = 0;
+    if (!strcmp(c, "help")) cmd_help();
+    else if (!strcmp(c, "test") || !strcmp(c, "[")) last_status = cmd_test(argc, argv);
+    else if (!strcmp(c, "true") || !strcmp(c, ":")) last_status = 0;
+    else if (!strcmp(c, "false")) last_status = 1;
+    else if (!strcmp(c, "shift")) {
+        int n = argc > 1 ? atoi(argv[1]) : 1;
+        if (n < 0 || n >= posc) last_status = 1;
+        else { posv[n] = posv[0]; posv += n; posc -= n; }
+    }
+    else if (!strcmp(c, "source") || !strcmp(c, ".")) {
+        if (argc < 2) { eprintf("Kullanım: source dosya\n"); last_status = 2; }
+        else last_status = run_file(argv[1]);
+    }
+    else if (!strcmp(c, "set")) {
+        for (int i = 0; i < nvars; i++) printf("%s%s=%s\n", getenv(vars[i].name) ? "export " : "", vars[i].name, vars[i].value);
+    }
+    else if (!strcmp(c, "unset")) for (int i = 1; i < argc; i++) var_unset(argv[i]);
+    else if (!strcmp(c, "export")) {        // ortama koy: başlatılan programlar görür (getenv)
+        if (argc == 1) {
+            static char env[8192];
+            long n = env_list(env, sizeof env);
+            if (n > (long)sizeof env) n = sizeof env;
+            for (long i = 0; i < n; i += (long)strlen(env + i) + 1) printf("export %s\n", env + i);
+        }
+        for (int i = 1; i < argc; i++) {
+            char *eq = strchr(argv[i], '=');
+            if (eq && is_assignment(argv[i])) {
+                *eq = '\0';
+                if (!var_assign(argv[i], eq + 1, true)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; }
+            } else if (!eq && var_char(argv[i][0], true)) {
+                const char *v = var_get(argv[i]);
+                if (v) setenv(argv[i], v);
+                else { eprintf("export: %s tanımlı değil\n", argv[i]); last_status = 1; }
+            } else {
+                eprintf("Kullanım: export AD=değer | export AD\n");
+                last_status = 2;
+            }
+        }
+    }
+    else if (!strcmp(c, "ls")) cmd_ls(argc, argv);
+    else if (!strcmp(c, "cd")) {
+        const char *p = argc > 1 ? argv[1] : "/";
+        long r = chdir(p);
+        if (r < 0) error("cd", p, r);
+    }
+    else if (!strcmp(c, "pwd")) { char b[256]; getcwd(b, sizeof b); printf("%s\n", b); }
+    else if (!strcmp(c, "cat")) cmd_cat(argc, argv);
+    else if (!strcmp(c, "echo")) cmd_echo(argc, argv);
+    else if (!strcmp(c, "tree")) cmd_tree(argc, argv);
+    else if (!strcmp(c, "cp")) cmd_cp(argc, argv);
+    else if (!strcmp(c, "mkdir") || !strcmp(c, "rm") || !strcmp(c, "touch")) {
+        bool flag = argc > 1 && (!strcmp(argv[1], "-p") || !strcmp(argv[1], "-r"));
+        int first = flag ? 2 : 1;
+        if (argc <= first) { eprintf("Kullanım: %s %syol\n", c, c[0] == 't' ? "" : "[-p|-r] "); return true; }
+        for (int i = first; i < argc; i++) {
+            long r = c[0] == 'm' ? mkdir(argv[i], flag)
+                   : c[0] == 'r' ? unlink(argv[i], flag)
+                                 : file_write(argv[i], "", 0, true);
+            if (r < 0) error(c, argv[i], r);
+        }
+    }
+    else if (!strcmp(c, "ps")) cmd_ps();
+    else if (!strcmp(c, "kill")) {
+        if (argc < 2) eprintf("Kullanım: kill <id>\n");
+        else if (kill(atoi(argv[1])) < 0) printf("Görev #%s bulunamadı ya da sonlandırılamaz\n", argv[1]);
+        else printf("Görev #%s'e durma sinyali gönderildi\n", argv[1]);
+    }
+    else if (!strcmp(c, "jobs")) cmd_jobs();
+    else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
+    else {
+        long r = kcmd(argv, argc);
+        if (r == E_KOMUT_YOK) return false;
+        if (r < 0) last_status = 1;
+    }
+    return true;
+}
+
