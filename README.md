@@ -49,6 +49,8 @@ için tırnak: `cat "/ev/a (2)/not.txt"`, `'tek tırnak içi olduğu gibi'`, çi
 (Ctrl+A/E), Delete, Ctrl+U/Ctrl+K ile düzenleme; ↑/↓ geçmiş.
 **Değişkenler ve zincirler:** `A=elma; echo $A ${A}lar`, `$?` son çıkış kodu, `~` ev dizini, `set`/`unset`;
 `a ; b`, `a && b` (a başarılıysa), `a || b` (a başarısızsa). `/ev/.kabukrc` açılışta satır satır çalışır.
+**Ortam:** `export AD=değer` programlara geçer (`getenv`; kernel'de görev başına, çocuklar kopyalar), `A=1 program`
+sadece o komuta verir; `ortam` programı listeler.
 
 **FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
 `brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
@@ -264,6 +266,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
+- [x] Ortam değişkenleri: kernel'de görev başına (`getenv`/`setenv`), `export`, `A=1 program`, `ortam`
 - [x] Kabukta değişkenler (`$A`, `$?`, `~`), `;` `&&` `||` zincirleri, `/ev/.kabukrc`
 - [x] Kabukta satır düzenleme (←/→, Home/End, Delete, Ctrl+U/K; terminalde `ESC [ n D/C` imleç hareketi)
 - [x] Kabukta Tab tamamlama (komutlar, dosya yolları, tırnak içinde de)

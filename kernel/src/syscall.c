@@ -478,6 +478,91 @@ static int64_t sys_read(int64_t h, uint64_t buf, uint64_t max, uint64_t nonblock
     return r;
 }
 
+// ---- ortam değişkenleri (görev başına; process_spawn çocuğa kopyalar) ----------------
+#define ENV_MAX      8192
+#define ENV_NAME_MAX 64
+#define ENV_VAL_MAX  1024
+
+static size_t slen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
+
+// "ad=" ile başlayan girdinin konumu, yoksa -1
+static int64_t env_find(struct task *t, const char *name) {
+    size_t nl = slen(name);
+    for (uint32_t i = 0; i < t->env_len; ) {
+        const char *e = t->env + i;
+        size_t el = slen(e);
+        if (el > nl && e[nl] == '=' && !__builtin_memcmp(e, name, nl)) return i;
+        i += (uint32_t)el + 1;
+    }
+    return -1;
+}
+
+static bool env_name_ok(const char *n) {
+    if (!*n) return false;
+    for (; *n; n++) if (*n == '=' || (unsigned char)*n <= ' ') return false;
+    return true;
+}
+
+static int64_t sys_getenv(uint64_t uname, uint64_t ubuf, uint64_t size) {
+    struct task *t = task_current();
+    char name[ENV_NAME_MAX];
+    if (uname && !copy_user_string(uname, name, sizeof name)) return EFAULT;
+    if (size && !vmm_user_ok(ubuf, size, true)) return EFAULT;
+    char *out = (char *)ubuf;
+    if (!uname || !name[0]) {                       // tüm blok (sığdığı kadar), toplam uzunluk döner
+        for (uint64_t i = 0; i < t->env_len && i < size; i++) out[i] = t->env[i];
+        return t->env_len;
+    }
+    int64_t at = env_find(t, name);
+    if (at < 0) return VFS_ENOENT;
+    const char *v = t->env + at + slen(name) + 1;
+    size_t vl = slen(v);
+    if (size) {
+        size_t n = vl < size - 1 ? vl : size - 1;
+        __builtin_memcpy(out, v, n);
+        out[n] = '\0';
+    }
+    return (int64_t)vl;
+}
+
+static int64_t sys_setenv(uint64_t uname, uint64_t uvalue) {
+    struct task *t = task_current();
+    char name[ENV_NAME_MAX];
+    if (!copy_user_string(uname, name, sizeof name)) return EFAULT;
+    if (!env_name_ok(name)) return EINVAL;
+    char *value = NULL;
+    if (uvalue) {
+        value = kmalloc(ENV_VAL_MAX);
+        if (!value) return ENOMEM;
+        if (!copy_user_string(uvalue, value, ENV_VAL_MAX)) { kfree(value); return EFAULT; }
+    }
+    // Yeni blok: eski girdiler (bu ad hariç) + yeni girdi
+    size_t nl = slen(name), vl = value ? slen(value) : 0;
+    int64_t at = env_find(t, name);
+    size_t old_entry = at >= 0 ? slen(t->env + at) + 1 : 0;
+    size_t new_len = t->env_len - old_entry + (value ? nl + 1 + vl + 1 : 0);
+    if (new_len > ENV_MAX) { kfree(value); return ENOMEM; }
+    char *nb = new_len ? kmalloc(new_len) : NULL;
+    if (new_len && !nb) { kfree(value); return ENOMEM; }
+    size_t w = 0;
+    for (uint32_t i = 0; i < t->env_len; i++) {
+        if (at >= 0 && i >= (uint64_t)at && i < (uint64_t)at + old_entry) continue;
+        nb[w++] = t->env[i];
+    }
+    if (value) {
+        __builtin_memcpy(nb + w, name, nl); w += nl;
+        nb[w++] = '=';
+        __builtin_memcpy(nb + w, value, vl); w += vl;
+        nb[w++] = '\0';
+    }
+    char *old = t->env;
+    t->env = nb;
+    t->env_len = (uint32_t)w;
+    kfree(old);
+    kfree(value);
+    return 0;
+}
+
 static int64_t sys_set_stderr(int64_t h) {
     struct task *t = task_current();
     if (h >= 0 && !handle_get(t, (int)h, H_PIPE_W)) return EBADF;
@@ -690,6 +775,8 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
     case SYS_SOUND:      r = sys_sound(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     case SYS_SET_STDERR: r = sys_set_stderr((int64_t)f->rdi); break;
+    case SYS_GETENV:     r = sys_getenv(f->rdi, f->rsi, f->rdx); break;
+    case SYS_SETENV:     r = sys_setenv(f->rdi, f->rsi); break;
     case SYS_SETTING:    r = sys_setting(f->rdi, f->rsi, f->rdx, f->r10); break;
     default:             r = EINVAL; break;
     }

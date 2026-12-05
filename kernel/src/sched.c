@@ -217,6 +217,7 @@ static void schedule(void) {
         }
         if (t->state == TASK_DEAD && !t->running_on) {
             prev->next = nx;
+            kfree(t->env);
             kfree(t->stack);
             kfree(t);
         } else {

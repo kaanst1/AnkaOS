@@ -26,6 +26,8 @@ struct task {
     struct handle *handles;         // açık soket/pipe tablosu (kullanıcı programları; handle.c)
     int stdin_h, stdout_h;          // -1: klavye/ekran, aksi halde handle numarası
     int stderr_h;                   // -1: ekran, -2: stdout neredeyse orası (2>&1), aksi halde pipe handle'ı
+    char *env;                      // ortam değişkenleri: "AD=değer\0AD2=...\0" (kmalloc), çocuklar kopyalar
+    uint32_t env_len;               // env'in bayt uzunluğu (son girdinin NUL'u dahil)
     // Çok çekirdek
     bool is_idle;                   // işlemcinin boşta görevi (seçimde atlanır)
     int pin;                        // 0: herhangi, n: sadece n-1 numaralı işlemcide çalışır

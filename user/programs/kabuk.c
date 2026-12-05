@@ -208,7 +208,7 @@ static bool var_char(char c, bool first) {
 
 static const char *var_get(const char *name) {
     for (int i = 0; i < nvars; i++) if (!strcmp(vars[i].name, name)) return vars[i].value;
-    return NULL;
+    return getenv(name);            // kabuğu başlatandan gelen ortam
 }
 
 static bool var_set(const char *name, const char *value) {
@@ -225,8 +225,16 @@ static bool var_set(const char *name, const char *value) {
 }
 
 static void var_unset(const char *name) {
+    unsetenv(name);
     for (int i = 0; i < nvars; i++)
         if (!strcmp(vars[i].name, name)) { free(vars[i].value); vars[i] = vars[--nvars]; return; }
+}
+
+// AD=değer: kabuk değişkeni; ad ortamdaysa (export edilmişse) ortam da güncellenir
+static bool var_assign(const char *name, const char *value, bool export) {
+    if (!var_set(name, value)) return false;
+    if (export || getenv(name)) setenv(name, value);
+    return true;
 }
 
 // "AD=değer" mi? (ad geçerli bir değişken adı olmalı)
@@ -588,6 +596,7 @@ static const char *builtins[][2] = {
     { "; && ||", "zincir: a ; b (sırayla), a && b (a başarılıysa), a || b (a başarısızsa)" },
     { "AD=değer", "değişken: A=5; echo $A ${A}; $? son çıkış kodu, ~ = $EV; set, unset AD" },
     { "set",     "değişkenleri listele" },
+    { "export",  "ortama koy (programlar görür): export AD=değer; A=1 program (sadece o komuta)" },
     { "unset",   "değişkeni sil: unset AD" },
     { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
     { "history", "komut geçmişi" },
@@ -840,15 +849,29 @@ static bool run_internal(int argc, char **argv) {
     last_status = 0;
     if (!strcmp(c, "help")) cmd_help();
     else if (!strcmp(c, "set")) {
-        for (int i = 0; i < nvars; i++) printf("%s=%s\n", vars[i].name, vars[i].value);
+        for (int i = 0; i < nvars; i++) printf("%s%s=%s\n", getenv(vars[i].name) ? "export " : "", vars[i].name, vars[i].value);
     }
     else if (!strcmp(c, "unset")) for (int i = 1; i < argc; i++) var_unset(argv[i]);
-    else if (!strcmp(c, "export")) {        // programlara ortam aktarılmıyor; atamayla aynı
+    else if (!strcmp(c, "export")) {        // ortama koy: başlatılan programlar görür (getenv)
+        if (argc == 1) {
+            static char env[8192];
+            long n = env_list(env, sizeof env);
+            if (n > (long)sizeof env) n = sizeof env;
+            for (long i = 0; i < n; i += (long)strlen(env + i) + 1) printf("export %s\n", env + i);
+        }
         for (int i = 1; i < argc; i++) {
-            if (!is_assignment(argv[i])) { eprintf("Kullanım: export AD=değer\n"); last_status = 2; continue; }
             char *eq = strchr(argv[i], '=');
-            *eq = '\0';
-            if (!var_set(argv[i], eq + 1)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; }
+            if (eq && is_assignment(argv[i])) {
+                *eq = '\0';
+                if (!var_assign(argv[i], eq + 1, true)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; }
+            } else if (!eq && var_char(argv[i][0], true)) {
+                const char *v = var_get(argv[i]);
+                if (v) setenv(argv[i], v);
+                else { eprintf("export: %s tanımlı değil\n", argv[i]); last_status = 1; }
+            } else {
+                eprintf("Kullanım: export AD=değer | export AD\n");
+                last_status = 2;
+            }
         }
     }
     else if (!strcmp(c, "ls")) cmd_ls(argc, argv);
@@ -1041,23 +1064,38 @@ static bool run_segment(const char *seg) {
     char **argv = tokv;
     int argc = tokenize(seg, argv);
     if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); last_status = 2; return true; }
-    // Baştaki AD=değer kelimeleri atamadır
+    // Baştaki AD=değer kelimeleri: tek başınaysa kabuk değişkeni atar; ardından komut geliyorsa
+    // (A=1 program) değerler sadece o komutun ortamına verilir, sonra eski hâline döner.
     int first = 0;
-    while (first < argc && !is_op(argv[first]) && is_assignment(argv[first])) {
-        char *eq = strchr(argv[first], '=');
-        *eq = '\0';
-        if (!var_set(argv[first], eq + 1)) { eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; return true; }
-        first++;
+    while (first < argc && !is_op(argv[first]) && is_assignment(argv[first])) first++;
+    for (int i = 0; i < first; i++) *strchr(argv[i], '=') = '\0';
+    if (first == argc) {
+        for (int i = 0; i < first; i++)
+            if (!var_assign(argv[i], argv[i] + strlen(argv[i]) + 1, false)) {
+                eprintf("kabuk: değişken tablosu dolu\n"); last_status = 1; return true;
+            }
+        last_status = 0;
+        return true;
     }
-    if (first) last_status = 0;
-    argv += first;
-    argc -= first;
-    if (argc == 0) return true;
-    bool piped = false;
-    for (int i = 0; i < argc; i++) if (is_op(argv[i]) && !(argv[i] == op_bg && i == argc - 1)) piped = true;
-    if (piped) { run_pipeline(argv, argc); return true; }
-    if (argc > MAX_ARGS) argc = MAX_ARGS;
-    return execute(argc, argv);
+    char *saved[MAX_ARGS];
+    if (first > MAX_ARGS) first = MAX_ARGS;
+    for (int i = 0; i < first; i++) {
+        const char *old = getenv(argv[i]);
+        saved[i] = NULL;
+        if (old && (saved[i] = malloc(strlen(old) + 1))) strcpy(saved[i], old);
+        setenv(argv[i], argv[i] + strlen(argv[i]) + 1);
+    }
+    char **cmd = argv + first;
+    int cmdc = argc - first;
+    bool piped = false, keep = true;
+    for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
+    if (piped) run_pipeline(cmd, cmdc);
+    else keep = execute(cmdc > MAX_ARGS ? MAX_ARGS : cmdc, cmd);
+    for (int i = 0; i < first; i++) {
+        if (saved[i]) { setenv(argv[i], saved[i]); free(saved[i]); }
+        else unsetenv(argv[i]);
+    }
+    return keep;
 }
 
 // false: kabuktan çık
@@ -1120,7 +1158,7 @@ static void run_rc(void) {
 
 int main(void) {
     anka_ignore_epipe = true;   // borunun okuyanı kapansa da kabuk çalışmaya devam etmeli
-    var_set("EV", "/ev");
+    if (!getenv("EV")) var_assign("EV", "/ev", true);   // ev dizini (~); programlar da görür
     color(RENK_TURUNCU); printf("kabuk");
     color(RENK_NORMAL);  printf(": AnkaOS'un kullanıcı modunda (ring 3) çalışan kabuğu. Görev #%ld.\n", getpid());
     printf("Komutlar için "); color(RENK_TURUNCU); printf("help"); color(RENK_NORMAL);

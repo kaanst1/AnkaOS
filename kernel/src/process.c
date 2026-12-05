@@ -184,6 +184,14 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     if (io_from && io_from->stderr_h >= 0) t->stderr_h = handle_dup_to(io_from, io_from->stderr_h, t);
     else if (io_from && io_from->stderr_h == -2) t->stderr_h = -2;
     if (t->stderr_h < -2) t->stderr_h = -1;
+    // Ortam değişkenleri ebeveynden kopyalanır
+    if (io_from && io_from->env_len) {
+        t->env = kmalloc(io_from->env_len);
+        if (t->env) {
+            for (uint32_t i = 0; i < io_from->env_len; i++) t->env[i] = io_from->env[i];
+            t->env_len = io_from->env_len;
+        }
+    }
     task_resume(t);
     return t;
 }

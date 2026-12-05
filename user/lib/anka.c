@@ -38,6 +38,14 @@ int pipe(int ends[2]) { return (int)syscall1(SYS_PIPE, (long)ends); }
 long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (long)b, (long)m, nb); }
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
+const char *getenv(const char *name) {
+    static char val[1024];
+    if (!name || !*name) return NULL;
+    return syscall3(SYS_GETENV, (long)name, (long)val, sizeof val) < 0 ? NULL : val;
+}
+int setenv(const char *name, const char *value) { return (int)syscall3(SYS_SETENV, (long)name, (long)value, 0); }
+int unsetenv(const char *name) { return (int)syscall3(SYS_SETENV, (long)name, 0, 0); }
+long env_list(char *buf, size_t size) { return syscall3(SYS_GETENV, 0, (long)buf, (long)size); }
 int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool ses_var(void) { return syscall1(SYS_SOUND, 4) == 1; }
