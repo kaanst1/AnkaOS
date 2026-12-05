@@ -37,4 +37,5 @@ AnkaOS yol haritası
 [x] Kabuk betikleri (if, for, while, test, $(( )))
 [x] Komut yerine koyma $(komut)
 [x] Zamanlanmış görevler (zamanla)
+[x] Sızıntı taraması (dayanıklılık testi)
 [ ] TLS 1.3 (BearSSL desteklemiyor; kütüphane değişimi gerekir)

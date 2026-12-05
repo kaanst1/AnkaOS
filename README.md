@@ -15,17 +15,20 @@ make        # anka.iso üretir (ilk seferde Limine'yi indirir)
 make run    # QEMU'da açar, kernel logları terminale düşer
 make clean run TEST=pf   # kasıtlı page fault (gp, de de var) — exception handler testi
 make clean run TEST=console   # kprintf biçimleri + kaydırma testi
-make test   # otomatik testler (~45 sn): açılış, kabuk, diskler, ağ, ses, USB, çok çekirdek, UEFI
+make test   # otomatik testler (~1,5 dk): açılış, kabuk, betikler, diskler, ağ, ses, USB, çok çekirdek, UEFI, sızıntı
 ```
 
 `make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
 ok tuşları dahil) kabuğa gider.
 
-**Testler:** `make test` 19 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+**Testler:** `make test` 23 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
 QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
-klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), düzenleyici ve dosya yöneticisi (seri porttan tuşlarla), 9 farklı resim dosyasının piksel piksel doğru çözülmesi, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış.
+klavyeyle yazma, ayarların kalıcılığı, `kur` ile paket kurma (bozuk dosya reddi dahil), düzenleyici ve dosya yöneticisi (seri porttan tuşlarla), 9 farklı resim dosyasının piksel piksel doğru çözülmesi, 4 çekirdekte paralellik, zamanlayıcı yarışları (4 makine aynı anda), kural çiğneyen programların sonlandırılması, UEFI açılış, kabuk sözdizimi ve betikler, cron tarihleri
+(Python takvimiyle doğrulanmış) ve gerçek dakika tetiklemesi, **dayanıklılık**: program/boru/`$( )`/TCP/PNG/
+zamanlayıcı karışık iş yükü 140 kez çalışır, fiziksel sayfa, görev ve dosya sayısı birebir aynı kalmalı (`mem ham`).
+Kasıtlı bir sızıntıyla (görev ortamı serbest bırakılmadan) testin kaldığı doğrulandı; 1000 turda da değişim yok.
 Sadece bazıları: `make test T="ag nvme"`; liste: `python3 tools/anka_test.py -l`; loglar: `build/test/`.
 
 Açılınca terminalde `help` yazarak komutları görebilirsin (`echo`, `uptime`, `sleep`, `layout tr|us`, `history`, `clear`, `crash`, `reboot`...). Yukarı/aşağı ok: komut geçmişi, Ctrl+C: satırı iptal, Ctrl+L: ekranı temizle.
@@ -275,6 +278,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Uygulama geliştirmeleri: düzenleyicide geri al/yinele + seçim + pano, dosya yöneticisinde kopyala/taşı/yeniden adlandır, resim görüntüleyici (PNG/BMP/PPM)
 - [x] Kalıcı ayarlar + Ayarlar uygulaması; paket yöneticisi `kur` (SHA-256 doğrulamalı, GitHub'dan HTTPS)
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
+- [x] Dayanıklılık testi: 1000 turluk karışık iş yükünde bellek/görev sızıntısı yok (`mem ham`)
 - [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük)
 - [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır
 - [x] Kabuk betikleri: if/for/while/until, test, `$(( ))`, argümanlar, source, `kabuk -c`

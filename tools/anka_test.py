@@ -605,6 +605,65 @@ def zamanla(t):
 
 
 @test
+def dayaniklilik(t):
+    """Dayanıklılık: aynı iş yükü 140 kez (program, boru, $( ), ortam, dosya, PNG, TCP, zamanla) -> sızıntı yok."""
+    www = t.path("www")
+    os.makedirs(www)
+    with open(os.path.join(www, "veri.bin"), "wb") as f:
+        f.write(os.urandom(20000))
+    srv = FileServer(www)
+    try:
+        vm = t.vm()
+        vm.boot()
+        work = [
+            "merhaba > /tmp/m.txt",
+            "echo a b c | say | bul satır > /tmp/s.txt",
+            "x=$(cat /tmp/s.txt | say)",
+            "export K=$i; ortam K > /tmp/o.txt",
+            "mkdir -p /tmp/d/$i; echo x > /tmp/d/$i/f; rm -r /tmp/d",
+            'kabuk -c "for j in 1 2 3; do echo \\$j; done" | say > /tmp/k.txt',
+            "cat /yok 2> /tmp/e.txt",
+            "resim -b /belgeler/resimler/gun_batimi.png > /tmp/r.txt",
+            f"getir http://10.0.2.2:{srv.port}/veri.bin > /tmp/g.txt",
+            "getir http://10.0.2.2:1/yok > /tmp/g2.txt 2> /tmp/e2.txt",
+            "echo $i > /tmp/sayac.txt",
+        ]
+        script = ["i=0", "while [ $i -lt $1 ]; do"] + ["  " + w for w in work] + ["  i=$((i+1))", "done"]
+        for k, l in enumerate(script):
+            vm.run(f"echo '{l}' {'>' if k == 0 else '>>'} /tmp/yuk.sh")
+        vm.run("zamanla ekle @her 1sn echo z '|' say")     # arka planda eşzamanlı başlatmalar
+
+        def mem():
+            vm.run("rm /sistem/zamanla.log 2> /tmp/x")
+            return {k: int(v) for k, v in (kv.split("=") for kv in vm.run("mem ham").split())}
+
+        def rounds(n):
+            t0 = time.time()
+            vm.run(f"kabuk /tmp/yuk.sh {n}", timeout=600)
+            expect(vm.run("cat /tmp/sayac.txt").strip() == str(n - 1), f"{n} tur tamamlanmadı")
+            return time.time() - t0
+
+        rounds(20)                                         # ısınma (ilk kullanımda ayrılan önbellekler)
+        a = mem()
+        d1 = rounds(60)
+        b = mem()
+        d2 = rounds(60)
+        c = mem()
+        t.note(f"60 tur {d1:.1f} sn / {d2:.1f} sn; sayfa {a['sayfa']}->{c['sayfa']}, heap {a['heap']}->{c['heap']} B, görev {a['gorev']}->{c['gorev']}")
+        for m in (b, c):
+            expect(m["heap_saglam"] == 1, "kernel heap bozuldu")
+            expect(m["sayfa"] == a["sayfa"], f"fiziksel sayfa sızıntısı: {a} -> {m}")
+            expect(m["gorev"] == a["gorev"], f"görev sızıntısı: {a} -> {m}")
+            expect(m["dosya"] == a["dosya"], f"dosya sayısı değişti: {a} -> {m}")
+            expect(abs(m["heap"] - a["heap"]) <= 4096 and abs(m["blok"] - a["blok"]) <= 8, f"heap sızıntısı: {a} -> {m}")
+        expect_in("20001 bayt", vm.run("cat /tmp/g.txt | say"))
+        expect_in("bağlanılamadı", vm.run("cat /tmp/e2.txt"))
+        expect_in("3 satır", vm.run("cat /tmp/k.txt"))
+    finally:
+        srv.close()
+
+
+@test
 def kalicilik(t):
     """Kalıcılık (AHCI/SATA): yazılan dosya elektrik kesintisinden (sync sonrası) sonra yerinde."""
     disk = blank_disk(t.path("disk.img"), 64)

@@ -249,11 +249,18 @@ static void print_size(uint64_t bytes) {
 }
 
 static void cmd_mem(int argc, char **argv) {
-    (void)argc; (void)argv;
     struct pmm_stats p;
     struct heap_stats h;
     pmm_get_stats(&p);
     heap_get_stats(&h);
+    if (argc > 1 && streq(argv[1], "ham")) {      // testler için tek satır, tam sayılar
+        struct vfs_stats fs;
+        vfs_stats(&fs);
+        static struct task_info ti[128];
+        kprintf("sayfa=%lu heap=%lu blok=%lu gorev=%lu dosya=%lu heap_saglam=%d\n", p.used_pages, h.used_bytes,
+                h.blocks - h.free_blocks, (uint64_t)sched_list(ti, 128), fs.files, heap_check() ? 1 : 0);
+        return;
+    }
     console_set_color(COLOR_PROMPT); kprintf("Fiziksel bellek\n"); console_set_color(COLOR_TEXT);
     kprintf("  kullanılabilir   "); print_size(p.usable_pages * PAGE_SIZE); kprintf("\n");
     kprintf("  kullanımda       "); print_size(p.used_pages * PAGE_SIZE);
@@ -1038,7 +1045,7 @@ static const struct command commands[] = {
     { "layout",  "klavye düzeni: layout [tr|us]",      cmd_layout },
     { "history", "komut geçmişi (yukarı/aşağı ok)",    cmd_history },
     { "mark",    "Mark (ANKA) ile konuş: mark [soru]",  cmd_mark },
-    { "mem",     "bellek kullanımı",                   cmd_mem },
+    { "mem",     "bellek kullanımı: mem [ham]",         cmd_mem },
     { "memtest", "kmalloc/kfree stres testi",          cmd_memtest },
     { "ls",      "dizin içeriği: ls [yol]",            cmd_ls },
     { "cd",      "dizin değiştir: cd [yol]",           cmd_cd },
