@@ -107,13 +107,22 @@ static bool read_more(void) {
     size_t line_start = 0;                                               // son satırın text içindeki başı
     hist_append(line, code_len(line, line_len), "");
     for (;;) {
-        int oq = open_quote(text);
+        // << belgeleri: gövde satırları sonlandırıcıya kadar aynen okunur; tırnak ve blok
+        // denetimi gövdeleri <<< "..." hâline getirilmiş metne bakar
+        int hd_open = 0;
+        char *f = heredoc_fold(text, &hd_open);
+        const char *chk = f ? f : text;
+        if (f && strcmp(f, text)) hist_ok = false;                    // çok satırlı belge geçmişe tek satır olamaz
+        int oq = hd_open ? 0 : open_quote(chk);
         size_t cl = line_start + code_len(text + line_start, text_len - line_start);
-        bool op = !oq && ends_with_op(text, cl);
-        if (!oq && !op && !open_blocks(text)) break;
+        bool op = !hd_open && !oq && ends_with_op(text, cl);
+        bool more = hd_open || oq || op || open_blocks(chk);
+        free(f);
+        if (!more) break;
         multi = true;
         const char *sep;
-        if (oq == 2) { text_len--; sep = ""; }                         // \\ + Enter: satır birleşir
+        if (hd_open) { text[text_len++] = '\n'; sep = "; "; }
+        else if (oq == 2) { text_len--; sep = ""; }                    // \\ + Enter: satır birleşir
         else {
             // | && || sonrası: aynı komutun devamı (satır sonu ifade ayırırdı; yorum atılır)
             if (op) { text_len = cl; text[text_len++] = ' '; }

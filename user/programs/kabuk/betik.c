@@ -873,6 +873,137 @@ static int exec_block(char **v, int from, int to) {
     return FLOW_NEXT;
 }
 
+// ---- burada belge: komut << SON ... SON ------------------------------------------
+// Metin çalıştırılmadan önce taranır: tırnak dışındaki "<< SON" (ya da "<<- SON": gövdenin baştaki
+// sekmeleri atılır) satırının ardından SON satırına kadarki satırlar gövdedir; işleç ve gövde
+// "<<< \"gövde\"" olur (son satır sonunu <<< geri ekler). SON tırnaklıysa ('SON', "SON", \SON)
+// gövde aynen (tek tırnakla), değilse $DEĞİŞKEN ve $( ) açılarak (çift tırnakla) verilir.
+struct sbuf { char *b; size_t n, cap; };
+
+static void sb_put(struct sbuf *o, const char *p, size_t n) {
+    if (o->n + n + 1 > o->cap) {
+        size_t nc = o->cap ? o->cap * 2 : 256;
+        while (nc < o->n + n + 1) nc *= 2;
+        char *nb = realloc(o->b, nc);
+        if (!nb) return;
+        o->b = nb;
+        o->cap = nc;
+    }
+    memcpy(o->b + o->n, p, n);
+    o->n += n;
+    o->b[o->n] = '\0';
+}
+
+static void hd_encode(struct sbuf *o, const char *b, size_t n, bool literal) {
+    if (n && b[n - 1] == '\n') n--;
+    sb_put(o, literal ? "'" : "\"", 1);
+    for (size_t i = 0; i < n; i++) {
+        char c = b[i];
+        if (literal) { if (c == '\'') sb_put(o, "'\\''", 4); else sb_put(o, &c, 1); continue; }
+        if (c == '"') sb_put(o, "\\\"", 2);
+        else if (c == '\\' && i + 1 < n && b[i + 1] == '"') { sb_put(o, "\\\\\\\"", 4); i++; }   // \" aynen kalır
+        else if (c == '\\' && i + 1 < n && (b[i + 1] == '\\' || b[i + 1] == '$')) { sb_put(o, b + i, 2); i++; }
+        else sb_put(o, &c, 1);
+    }
+    sb_put(o, literal ? "'" : "\"", 1);
+}
+
+#define HD_MAX 8
+
+char *heredoc_fold(const char *t, int *open) {
+    struct sbuf o = { 0 }, ln = { 0 };
+    struct { char delim[64]; bool literal, strip; } hd[HD_MAX];
+    int nhd = 0;
+    char q = 0;
+    *open = 0;
+    sb_put(&o, "", 0);
+    const char *p = t;
+    for (;;) {
+        char c = *p;
+        if (!c || (c == '\n' && !q)) {
+            // Satır bitti: belgelerin gövdelerini sonraki satırlardan topla, işaretlerin yerine koy
+            struct sbuf body[HD_MAX] = { 0 };
+            if (c) p++;
+            for (int k = 0; k < nhd; k++) {
+                bool found = false;
+                size_t dl = strlen(hd[k].delim);
+                while (*p) {
+                    const char *e = strchr(p, '\n');
+                    size_t l = e ? (size_t)(e - p) : strlen(p);
+                    const char *s = p;
+                    if (hd[k].strip) while (l && *s == '\t') { s++; l--; }
+                    p = e ? e + 1 : s + l;
+                    size_t cl = l && s[l - 1] == '\r' ? l - 1 : l;
+                    if (cl == dl && !memcmp(s, hd[k].delim, dl)) { found = true; break; }
+                    sb_put(&body[k], s, l);
+                    sb_put(&body[k], "\n", 1);
+                }
+                if (!found) (*open)++;
+            }
+            for (size_t i = 0; i < ln.n; i++) {
+                if (ln.b[i] == '\x01' && i + 1 < ln.n) {
+                    int k = ln.b[++i] - '0';
+                    hd_encode(&o, body[k].b ? body[k].b : "", body[k].n, hd[k].literal);
+                } else sb_put(&o, ln.b + i, 1);
+            }
+            for (int k = 0; k < nhd; k++) free(body[k].b);
+            ln.n = 0;
+            if (!c) break;
+            sb_put(&o, "\n", 1);
+            nhd = 0;
+            continue;
+        }
+        if (q == '\'') { if (c == '\'') q = 0; sb_put(&ln, p++, 1); continue; }
+        if (q == '"') {
+            if (c == '\\' && p[1]) { sb_put(&ln, p, 2); p += 2; continue; }
+            if (c == '"') q = 0;
+            sb_put(&ln, p++, 1);
+            continue;
+        }
+        if (c == '\'' || c == '"') { q = c; sb_put(&ln, p++, 1); continue; }
+        if (c == '\\' && p[1]) { sb_put(&ln, p, 2); p += 2; continue; }
+        if (c == '$' && p[1] == '(') {
+            size_t e = subst_end(p);
+            if (e) { sb_put(&ln, p, e + 1); p += e + 1; continue; }
+        }
+        if (c == '#' && (p == t || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n' || p[-1] == ';')) {
+            while (*p && *p != '\n') sb_put(&ln, p++, 1);
+            continue;
+        }
+        if (c == '<' && p[1] == '<' && p[2] == '<') { sb_put(&ln, p, 3); p += 3; continue; }
+        if (c == '<' && p[1] == '<' && nhd < HD_MAX) {
+            const char *x = p + 2;
+            bool strip = *x == '-';
+            if (strip) x++;
+            while (*x == ' ' || *x == '\t') x++;
+            char d[64];
+            size_t dn = 0;
+            bool literal = false;
+            char dq = 0;
+            for (; *x && (dq || !(*x == ' ' || *x == '\t' || *x == '\n' || *x == ';' || *x == '|' || *x == '&' || *x == '<' || *x == '>' || *x == ')')); x++) {
+                if (dq) { if (*x == dq) dq = 0; else if (dn < sizeof d - 1) d[dn++] = *x; continue; }
+                if (*x == '\'' || *x == '"') { dq = *x; literal = true; continue; }
+                if (*x == '\\' && x[1]) { literal = true; x++; }
+                if (dn < sizeof d - 1) d[dn++] = *x;
+            }
+            if (dn && !dq) {
+                d[dn] = '\0';
+                memcpy(hd[nhd].delim, d, dn + 1);
+                hd[nhd].literal = literal;
+                hd[nhd].strip = strip;
+                char mark[8] = { '<', '<', '<', ' ', '\x01', (char)('0' + nhd), ' ', 0 };
+                sb_put(&ln, mark, 7);
+                nhd++;
+                p = x;
+                continue;
+            }
+        }
+        sb_put(&ln, p++, 1);
+    }
+    free(ln.b);
+    return o.b;
+}
+
 // Etkileşimli kabuk için: metinde kapanmamış blok (if/for/while/until/case/{) var mı
 bool open_blocks(const char *text) {
     struct stmts st = { 0 };
@@ -894,8 +1025,14 @@ bool open_blocks(const char *text) {
 
 // Metni (satır ya da betik) çalıştırır
 void run_text(const char *text) {
+    int hd_open;
+    char *folded = heredoc_fold(text, &hd_open);
+    if (!folded) { eprintf("kabuk: bellek yetmedi\n"); last_status = 1; return; }
+    if (hd_open) { color(RENK_KIRMIZI); eprintf("kabuk: << belgesinin sonlandırıcı satırı yok (dosya sonuna kadar alındı)\n"); color(RENK_NORMAL); }
+    text = folded;
     struct stmts st = { 0 };
     if (!st_split(text, &st)) {
+        free(folded);
         st_free(&st);
         syntax("';' öncesinde komut yok");
         return;
@@ -905,6 +1042,7 @@ void run_text(const char *text) {
     exec_block(st.v, 0, st.n);
     loop_depth = saved_depth;
     st_free(&st);
+    free(folded);
 }
 
 // Dosyayı bu kabukta çalıştırır (source, .kabukrc, betik); çıkış kodu

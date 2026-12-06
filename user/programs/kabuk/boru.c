@@ -5,6 +5,8 @@
 // İlk aşama kabuk/çekirdek komutu, fonksiyon ya da program olabilir; sonrakiler program ya da fonksiyon.
 // "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır; "< dosya" ise başına
 // 'oku dosya' (ilk aşamanın girişi ona bağlı boru olur; kabuk komutu/fonksiyonsa set_stdin ile).
+// "<<< metin" (ve betik.c'nin ona çevirdiği "<< SON" belgesi): metin geçici dosyaya yazılır,
+// 'oku -s' onu okuyup siler.
 
 #define MAX_STAGES 6
 
@@ -16,7 +18,7 @@ void run_pipeline(char **tok, int ntok) {
     char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
 
     // Standart hata yönlendirmeleri (hattın herhangi bir yerinde, tüm hatta uygulanır)
-    const char *err_file = NULL, *in_file = NULL;
+    const char *err_file = NULL, *in_file = NULL, *in_text = NULL;
     bool seen_pipe = false;
     bool err_app = false, err_to_out = false, bg = false;
     int m = 0;
@@ -28,10 +30,12 @@ void run_pipeline(char **tok, int ntok) {
             i++;
             continue;
         }
-        if (tok[i] == op_in) {
-            if (i + 1 >= ntok || is_op(tok[i + 1])) { eprintf("Kullanım: komut < dosya\n"); return; }
-            if (seen_pipe) { eprintf("kabuk: < sadece boru hattının ilk komutunda kullanılabilir\n"); return; }
-            in_file = tok[++i];
+        if (tok[i] == op_in || tok[i] == op_hstr) {
+            bool hs = tok[i] == op_hstr;
+            if (i + 1 >= ntok || is_op(tok[i + 1])) { eprintf(hs ? "Kullanım: komut <<< metin\n" : "Kullanım: komut < dosya\n"); return; }
+            if (seen_pipe) { eprintf("kabuk: %s sadece boru hattının ilk komutunda kullanılabilir\n", hs ? "<<" : "<"); return; }
+            if (hs) { in_text = tok[++i]; in_file = NULL; }     // son yönlendirme geçerli (sh gibi)
+            else { in_file = tok[++i]; in_text = NULL; }
             continue;
         }
         if (tok[i] == op_pipe) seen_pipe = true;
@@ -90,17 +94,37 @@ void run_pipeline(char **tok, int ntok) {
     // < dosya: 'oku dosya' sürecinden gelen boru (dosya yoksa hiçbir aşama başlamaz, sh gibi)
     int in_fd = -1;
     long in_pid = -1;
+    char tmp[64];
+    if (in_text) {
+        static int seq;
+        snprintf(tmp, sizeof tmp, "/tmp/.kabuk_belge_%ld_%d", getpid(), seq++);
+        size_t l = strlen(in_text);
+        char *b = malloc(l + 1);
+        long r = b ? 0 : E_BELLEK;
+        if (b) {
+            memcpy(b, in_text, l);
+            b[l] = '\n';
+            r = file_write(tmp, b, l + 1, false);
+            free(b);
+        }
+        if (r < 0) { error("kabuk", tmp, r); return; }
+        in_file = tmp;
+    }
     if (in_file) {
         struct anka_stat st;
         char op[300];
         int ip[2];
         if (stat(in_file, &st) < 0) { error("kabuk", in_file, E_YOK); return; }
         if (st.type == 1) { color(RENK_KIRMIZI); eprintf("kabuk: %s: bir dizin\n", in_file); color(RENK_NORMAL); last_status = 1; return; }
-        if (!program_path("oku", op, sizeof op) || pipe(ip) < 0) { eprintf("kabuk: < için boru kurulamadı\n"); return; }
-        char *oa[3] = { "oku", (char *)in_file, NULL };
-        in_pid = spawn_io(op, oa, 2, -1, ip[1]);
+        if (!program_path("oku", op, sizeof op) || pipe(ip) < 0) {
+            eprintf("kabuk: %s için boru kurulamadı\n", in_text ? "<<" : "<");
+            if (in_text) unlink(tmp, false);
+            return;
+        }
+        char *oa[4] = { "oku", in_text ? "-s" : (char *)in_file, in_text ? tmp : NULL, NULL };
+        in_pid = spawn_io(op, oa, in_text ? 3 : 2, -1, ip[1]);
         close(ip[1]);
-        if (in_pid < 0) { close(ip[0]); error("oku", in_file, in_pid); return; }
+        if (in_pid < 0) { close(ip[0]); if (in_text) unlink(tmp, false); error("oku", in_file, in_pid); return; }
         in_fd = ip[0];
     }
 

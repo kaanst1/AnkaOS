@@ -689,7 +689,22 @@ def fonksiyon(t):
     expect(out("buyuk < /tmp/r.txt > /tmp/u.txt & wait; oku /tmp/u.txt").endswith("BİR İKİ ÜÇ\nDÖRT"), "< ve > arka planda; oku")
     expect_in("/tmp/yok.txt: böyle bir dosya", vm.run("say < /tmp/yok.txt"))
     expect_in("sadece boru hattının ilk", vm.run("echo a | say < /tmp/r.txt"))
-    expect_in("desteklenmiyor", vm.run("say << SON"))
+    # <<< metin ve << SON belgesi
+    expect(out("say <<< 'bir iki'").startswith("1 satır, 2 kelime"), "<<< metin")
+    expect(out("s='x y z'; read a b <<< \"$s\"; echo [$a][$b]") == "[x][y z]", "read <<< \"$s\"")
+    expect(out("cat <<< abc") == "abc", "cat girişi yönlendirmeden")
+    expect(multi("A=dünya; cat << SON", "merhaba $A", "  \"t\" \\$A $((1+2))", "SON")
+           == 'merhaba dünya\n  "t" $A 3', "etkileşimli << SON ($ açılır)")
+    expect(multi("cat <<'S' | buyuk", "$A 'a'", "S") == "$A 'A'", "<<'S' aynen, | program")
+    lines = ["n=0", "while read s; do", "  n=$((n+1))", "done <<- BITTI", "\tbir", "\tiki", "\tBITTI", "echo n=$n",
+             "f() {", "  cat << E", "f:$1", "E", "}", "f 7", "cat <<A; cat <<B", "1", "A", "2", "B",
+             "x=$(cat << E", "ic", "E", ")", "echo x=$x", "cat << E 2> /tmp/hd.err", "case done in", "E"]
+    vm.run("rm /tmp/h.sh")
+    for l in lines:
+        vm.run("echo '" + l.replace("\t", "\\t") + "' >> /tmp/h.sh") if "\t" not in l else \
+            vm.run("printf '\\t%s\\n' '" + l[1:] + "' >> /tmp/h.sh")
+    expect(out("kabuk /tmp/h.sh") == "n=2\nf:7\n1\n2\nx=ic\ncase done in", "betikte <<- , fonksiyonda, iki belge, $( ) içinde")
+    expect_in("sonlandırıcı satırı yok", vm.run("kabuk -c 'cat << SON\nabc'"))
     expect(out("echo 'a<b' \\< c") == "a<b < c", "tırnaklı/kaçışlı < metindir")
     # printf
     expect(out("printf '%s-%d\\n' a 5 b 6") == "a-5\nb-6", "printf biçimi tekrar kullanır")

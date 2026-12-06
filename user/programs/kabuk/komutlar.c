@@ -45,7 +45,14 @@ static void cmd_ls(int argc, char **argv) {
 }
 
 static void cmd_cat(int argc, char **argv) {
-    if (argc < 2) { eprintf("Kullanım: cat dosya\n"); return; }
+    if (argc < 2) {
+        if (stdin_is_tty()) { eprintf("Kullanım: cat dosya (ya da girişi borudan: komut | cat, cat << SON)\n"); return; }
+        char b[1024];
+        long n;
+        while ((n = read_stdin(b, sizeof b)) > 0)          // girişi aynen çıkışa
+            if (write(b, (size_t)n) < 0) return;
+        return;
+    }
     for (int i = 1; i < argc; i++) {
         struct anka_stat st;
         long r = stat(argv[i], &st);
@@ -597,6 +604,8 @@ const char *builtins[][2] = {
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
     { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
     { "<",       "girişi dosyadan: say < not.txt, while read s; do ...; done < liste.txt" },
+    { "<< SON",  "burada belge: sonraki satırlar SON satırına kadar giriş olur ('SON': $ açılmaz, <<-: baştaki sekmeler atılır)" },
+    { "<<<",     "metin girişi: read a b <<< \"$satir\", say <<< 'bir iki'" },
     { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
     { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
     { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },

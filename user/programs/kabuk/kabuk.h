@@ -52,7 +52,7 @@ void clear_history(void);               // history -c
 
 // ---- ayristir.c ----
 // İşleçler sabit işaretçilerdir (tırnaklı ">" metindir): argv[i] == op_out
-extern char op_pipe[], op_in[], op_out[], op_app[], op_bg[], op_err[], op_err_app[], op_err_out[];
+extern char op_pipe[], op_in[], op_hstr[], op_out[], op_app[], op_bg[], op_err[], op_err_app[], op_err_out[];
 extern char tokbuf[4096];
 extern const char *tok_error;
 
@@ -87,8 +87,9 @@ bool run_internal(int argc, char **argv);                    // false: böyle bi
 void run_pipeline(char **tok, int ntok);
 
 // ---- betik.c ----
-void run_text(const char *text);
-bool open_blocks(const char *text);                          // kapanmamış if/for/while/case/{ var mı                             // satır ya da betik metni
+void run_text(const char *text);                             // satır ya da betik metni
+bool open_blocks(const char *text);                          // kapanmamış if/for/while/case/{ var mı
+char *heredoc_fold(const char *text, int *open);             // << gövdelerini <<< "..." yapar (malloc); open: sonlandırıcısı eksik belge sayısı
 int run_file(const char *path);                              // source / betik dosyası; çıkış kodu
 extern bool returning;                                       // return: fonksiyon gövdesi biter
 bool is_func(const char *name);
