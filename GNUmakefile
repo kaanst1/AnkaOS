@@ -132,7 +132,10 @@ build/user/font.o: kernel/src/font.c          # kernel ile ortak font
 build/user/font_data.o: kernel/src/font_data.c
 	@mkdir -p build/user
 	$(CC) $(USER_CFLAGS) -c $< -o $@
-build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o build/user/http.o build/user/gfx.o build/user/font.o build/user/font_data.o
+build/user/zamanlama.o: user/lib/zamanlama.c user/include/zamanlama.h
+	@mkdir -p build/user
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+build/user/libanka.a: build/user/anka.o build/user/format.o build/user/tls.o build/user/http.o build/user/gfx.o build/user/font.o build/user/font_data.o build/user/zamanlama.o
 	$(AR) rcs $@ $^
 
 USER_PROGS := $(patsubst user/programs/%.c,build/bin/%,$(wildcard user/programs/*.c))

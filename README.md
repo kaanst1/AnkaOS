@@ -63,6 +63,9 @@ değişkenlerini görür, sondaki satır sonları atılır).
 haftanın-günü; `*`, `*/n`, `a-b`, `a,b`), `zamanla ekle @her 5dk komut`, `@acilis komut`. Görevler
 `/sistem/zamanla.txt`'de; açılışta kernel `zamanla -d` servisini başlatır, komutlar `kabuk -c` ile çalışır,
 çıktıları `/sistem/zamanla.log`'a gider (`zamanla gunluk`). `zamanla sonraki "<ifade>"` sonraki 3 zamanı gösterir.
+`zamanla kapat 2` görevi silmeden durdurur, `zamanla ac 2` yeniden açar. Aynı işler **Ayarlar → Görevler**
+sayfasından da yapılır: görev listesi ve sonraki çalışma zamanları, aç/kapat kutusu, sil, yeni görev ekleme
+(`ayarlar gorevler` doğrudan bu sayfayı açar).
 
 **FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
 `brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
@@ -215,6 +218,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `tools/anka_test.py` | Otomatik test paketi (`make test`) |
 | `kernel/src/settings.c` | Kalıcı ayarlar (`/sistem/ayarlar.txt`, `ayar` komutu, `SYS_SETTING`) |
 | `user/lib/http.c` | HTTP/HTTPS GET + SHA-256 (`getir` ve `kur` ortak) |
+| `user/lib/zamanlama.c` | Zamanlanmış görevler: cron ayrıştırma, sonraki zaman, görev dosyası (`zamanla` ve Ayarlar ortak) |
 | `paketler/` | `kur` ile kurulan programlar: kaynak (`kaynak/`), ikili dosyalar, `dizin.txt` (`make paketler`) |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
 | `kernel/src/idt.c`, `isr.S` | IDT, kesme stub'ları, exception raporlama |
@@ -280,7 +284,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Otomatik test paketi (`make test`): 14 test, seri konsol girişiyle; ilk bulgusu: çok çekirdekli zamanlayıcıda yarış (düzeltildi)
 - [x] Kabukta `a & b`, `$!`, `wait`; programa 1 KiB'a kadar argüman (eskiden 128 bayt)
 - [x] Dayanıklılık testi: 1000 turluk karışık iş yükünde bellek/görev sızıntısı yok (`mem ham`)
-- [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük)
+- [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük, aç/kapat; Ayarlar'da Görevler sayfası)
 - [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır
 - [x] Kabuk betikleri: if/for/while/until, test, `$(( ))`, argümanlar, source, `kabuk -c`
 - [x] Ortam değişkenleri: kernel'de görev başına (`getenv`/`setenv`), `export`, `A=1 program`, `ortam`

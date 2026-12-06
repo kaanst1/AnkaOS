@@ -626,6 +626,39 @@ def zamanla(t):
     time.sleep(2)
     expect_in("açıldı /ev", vm.run("zamanla gunluk"))
     expect_in("0 3 * * * echo gece", vm.run("zamanla"))
+    # Kapat / aç: kapalı görev listede kalır ("#- " önekiyle), servis çalıştırmaz
+    vm.run("zamanla ekle @her 1sn echo tok")
+    vm.run("zamanla kapat 3")
+    expect_in("#- @her 1sn echo tok", vm.run("cat /sistem/zamanla.txt"))
+    time.sleep(1.5)                                 # servis değişikliği görsün
+    n = vm.run("zamanla gunluk 1000").count("] echo tok")
+    time.sleep(4)
+    expect(vm.run("zamanla gunluk 1000").count("] echo tok") == n, "kapalı görev çalıştı")
+    vm.run("zamanla ac 3")
+    deadline = time.time() + 15
+    while vm.run("zamanla gunluk 1000").count("] echo tok") == n:
+        expect(time.time() < deadline, "yeniden açılan görev çalışmadı")
+        time.sleep(1)
+    vm.run("zamanla sil 3")
+    vm.run("zamanla kapat 1")
+    # Ayarlar > Görevler, klavyeyle: hatalı ifade reddedilir, görev eklenir, aç/kapat, iki basışla sil
+    UP, DOWN, DEL, TAB = "\x1b[A", "\x1b[B", "\x1b[3~", "\t"
+    start = len(vm.text())
+    vm.send("ayarlar gorevler\r")
+    time.sleep(1.5)
+    seq = ["@her 5yıl", TAB, "echo x", "\r",              # reddedilir (birim yanlış)
+           TAB, "\b" * 9, "*/5 9-17 * * 1-5", TAB, "\b" * 6, "echo mesai", "\r",
+           UP * 5, "\x0b",                                # 1. görev (kapalı) -> açık
+           DOWN, DEL, DEL,                                # 2. görev (@acilis) silinir
+           "\x1b"]
+    for k in seq:
+        vm.send(k)
+        time.sleep(0.3)
+    vm.wait_for(PROMPT_RE, 20, start)
+    f = vm.run("cat /sistem/zamanla.txt")
+    expect("\n0 3 * * * echo gece" in f and "#- 0 3" not in f, f"Ayarlar aç/kapat:\n{f}")
+    expect("*/5 9-17 * * 1-5 echo mesai" in f, f"Ayarlar ekle:\n{f}")
+    expect("@acilis" not in f and "5yıl" not in f, f"Ayarlar sil / hatalı ifade:\n{f}")
 
 
 @test
