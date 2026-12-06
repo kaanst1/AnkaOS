@@ -42,7 +42,12 @@ static bool run_segment(const char *seg) {
     bool piped = false, keep = true;
     for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
     nest++;
-    if (piped) run_pipeline(cmd, cmdc);
+    if (is_func(cmd[0]) && (piped || cmd[cmdc - 1] == op_bg)) {
+        eprintf("kabuk: %s: fonksiyonlar boru hattında ya da arka planda çalıştırılamaz\n", cmd[0]);
+        last_status = 2;
+    }
+    else if (!piped && call_func(cmdc, cmd)) {}
+    else if (piped) run_pipeline(cmd, cmdc);
     else if (cmdc > MAX_ARGS) {         // sessizce kesmek yerine hata (kernel en fazla MAX_ARGS alır)
         eprintf("kabuk: çok fazla argüman: %d (en fazla %d; boşluklu metni tırnak içine alın)\n", cmdc - 1, MAX_ARGS - 1);
         last_status = 2;
@@ -92,7 +97,7 @@ static bool run_line(const char *text) {
         }
         bool run = next_kind == LIST_SEQ || (next_kind == LIST_AND && last_status == 0) || (next_kind == LIST_OR && last_status != 0);
         if (run && !blank && !run_segment(seg)) keep = false;
-        if (kind < 0 || !keep || aborted) break;
+        if (kind < 0 || !keep || aborted || returning) break;
         next_kind = kind;
         s = e + skip;
     }
@@ -105,7 +110,7 @@ static bool run_line(const char *text) {
 // satır sonuna kadar yorum). İfadenin ilk kelimesi if/elif/else/fi, for/while/until/do/done ise
 // yapı kurulur; diğerleri run_line ile (&& || ile) çalışır. Döngü gövdesi her turda yeniden
 // ayrıştırılır, böylece değişkenler güncel olur.
-struct stmts { char **v; int n, cap; };
+struct stmts { char **v; int n, cap; bool want_pat; };   // want_pat: sıradaki ifade 'desen) ...' (case)
 
 static bool is_kw(const char *s, const char *kw) {
     size_t l = strlen(kw);
@@ -118,10 +123,100 @@ static const char *after_kw(const char *s) {
     return s;
 }
 
+// "ad()", "ad() {", "function ad", "function ad {" ...: fonksiyon başlığıysa '{' sonrasının konumu, değilse -1.
+// name: fonksiyon adı; brace: '{' bu ifadede mi
+static int func_header(const char *s, char *name, size_t nsz, bool *brace) {
+    const char *p = s;
+    bool kw = is_kw(p, "function");
+    if (kw) p = after_kw(p);
+    size_t l = 0;
+    while (var_char(p[l], l == 0)) l++;
+    if (!l || l >= nsz) return -1;
+    if (name) { memcpy(name, p, l); name[l] = '\0'; }
+    p += l;
+    while (*p == ' ' || *p == '\t') p++;
+    if (p[0] == '(') {
+        p++;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p++ != ')') return -1;
+        while (*p == ' ' || *p == '\t') p++;
+    } else if (!kw) return -1;
+    *brace = *p == '{';
+    if (*brace) { p++; while (*p == ' ' || *p == '\t') p++; }
+    if (*p && !*brace) return -1;
+    return (int)(p - s);
+}
+
+// Tırnak dışındaki ilk ')' (case deseninin sonu); yoksa -1
+static long pat_end(const char *s) {
+    char q = 0;
+    for (const char *p = s; *p; p++) {
+        if (q) { if (*p == q) q = 0; else if (q == '"' && *p == '\\' && p[1]) p++; continue; }
+        if (*p == '\'' || *p == '"') q = *p;
+        else if (*p == '\\' && p[1]) p++;
+        else if (*p == ')') return p - s;
+    }
+    return -1;
+}
+
+static void st_push(struct stmts *st, char *c);
+
 static void st_add(struct stmts *st, const char *s, size_t n) {
     while (n && (*s == ' ' || *s == '\t' || *s == '\r')) { s++; n--; }
     while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r')) n--;
     if (!n) return;
+    char *c = malloc(n + 1);
+    if (!c) return;
+    memcpy(c, s, n);
+    c[n] = '\0';
+    // case: "desen) komut" -> "desen)" + "komut"
+    if (st->want_pat && !is_kw(c, "esac")) {
+        st->want_pat = false;
+        long e = pat_end(c);
+        if (e >= 0 && c[e + 1]) {
+            st_add(st, c, (size_t)e + 1);
+            st_add(st, c + e + 1, strlen(c + e + 1));
+            free(c);
+            return;
+        }
+        st_push(st, c);
+        return;
+    }
+    if (!strcmp(c, ";;")) { st->want_pat = true; st_push(st, c); return; }
+    // "case KELİME in desen) ..." -> "case KELİME in" + kalan; ardından desen beklenir
+    if (is_kw(c, "case")) {
+        const char *p = after_kw(c);
+        char q = 0;
+        for (; *p && (q || (*p != ' ' && *p != '\t')); p++) {
+            if (q) { if (*p == q) q = 0; }
+            else if (*p == '\'' || *p == '"') q = *p;
+        }
+        while (*p == ' ' || *p == '\t') p++;
+        if (is_kw(p, "in")) {
+            st->want_pat = true;
+            const char *r = p + 2;
+            while (*r == ' ' || *r == '\t') r++;
+            if (*r) {
+                st_add(st, c, (size_t)(p + 2 - c));
+                st->want_pat = true;
+                st_add(st, r, strlen(r));
+                free(c);
+                return;
+            }
+        }
+        st_push(st, c);
+        return;
+    }
+    // "ad() { komut" -> "ad() {" + "komut"
+    bool brace;
+    int fh = func_header(c, NULL, 64, &brace);
+    if (fh > 0 && brace && c[fh]) {
+        st_add(st, c, (size_t)fh);
+        st_add(st, c + fh, strlen(c + fh));
+        free(c);
+        return;
+    }
+    free(c);
     // "then komut", "else komut", "do komut": anahtar kelime ayrı ifade olsun
     static const char *const lead[] = { "then", "else", "do" };
     for (int k = 0; k < 3; k++) {
@@ -132,17 +227,21 @@ static void st_add(struct stmts *st, const char *s, size_t n) {
             return;
         }
     }
+    char *c2 = malloc(n + 1);
+    if (!c2) return;
+    memcpy(c2, s, n);
+    c2[n] = '\0';
+    st_push(st, c2);
+}
+
+static void st_push(struct stmts *st, char *c) {
     if (st->n == st->cap) {
         int nc = st->cap ? st->cap * 2 : 32;
         char **nv = realloc(st->v, (size_t)nc * sizeof *nv);
-        if (!nv) return;
+        if (!nv) { free(c); return; }
         st->v = nv;
         st->cap = nc;
     }
-    char *c = malloc(n + 1);
-    if (!c) return;
-    memcpy(c, s, n);
-    c[n] = '\0';
     st->v[st->n++] = c;
 }
 
@@ -164,6 +263,13 @@ static bool st_split(const char *t, struct stmts *st) {
         if (c == '#' && (p == t || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n' || p[-1] == ';')) {
             st_add(st, start, (size_t)(p - start));
             while (p[1] && p[1] != '\n') p++;
+            start = p + 1;
+            continue;
+        }
+        if (c == ';' && p[1] == ';') {                 // case maddesinin sonu
+            st_add(st, start, (size_t)(p - start));
+            st_add(st, p, 2);
+            p++;
             start = p + 1;
             continue;
         }
@@ -192,8 +298,12 @@ static void st_free(struct stmts *st) {
 enum { FLOW_NEXT, FLOW_EXIT, FLOW_BREAK, FLOW_CONT };
 static int loop_depth;
 
-static bool opens_block(const char *s) { return is_kw(s, "if") || is_kw(s, "for") || is_kw(s, "while") || is_kw(s, "until"); }
-static bool closes_block(const char *s) { return is_kw(s, "fi") || is_kw(s, "done"); }
+static bool opens_block(const char *s) {
+    bool brace;
+    return is_kw(s, "if") || is_kw(s, "for") || is_kw(s, "while") || is_kw(s, "until") || is_kw(s, "case")
+        || is_kw(s, "{") || (func_header(s, NULL, 64, &brace) >= 0 && brace);
+}
+static bool closes_block(const char *s) { return is_kw(s, "fi") || is_kw(s, "done") || is_kw(s, "esac") || is_kw(s, "}"); }
 
 // [i, end) içinde aynı derinlikteki ilk kw1 ya da kw2; yoksa -1
 static int find_kw(char **v, int i, int end, const char *kw1, const char *kw2) {
@@ -214,8 +324,199 @@ static int syntax(const char *msg) {
 
 static int run_simple(const char *s) {
     if (!*s) return FLOW_NEXT;
-    if (!run_line(s) || aborted) return FLOW_EXIT;
+    if (!run_line(s) || aborted || returning) return FLOW_EXIT;
     return FLOW_NEXT;
+}
+
+// ---- fonksiyonlar -----------------------------------------------------------------
+// ad() { ... } tanımı gövdenin ifadelerini kopyalar; çağrı exec_block ile bu kabukta çalışır.
+// $1.. $# $@ çağrının argümanlarıdır ($0 değişmez); return [n] fonksiyondan döner, local AD[=değer]
+// değişkeni fonksiyon bitince eski hâline getirir.
+#define MAX_FUNCS 32
+#define FUNC_DEPTH 32
+struct kfunc { char name[32]; char **body; int n; int busy; };
+static struct kfunc funcs[MAX_FUNCS];
+static int nfuncs, func_depth;
+bool returning;
+
+struct local_save { char name[32]; char *old; bool had; };
+static struct local_save locals[64];
+static int nlocals;
+
+static struct kfunc *find_func(const char *name) {
+    for (int i = 0; i < nfuncs; i++) if (!strcmp(funcs[i].name, name)) return &funcs[i];
+    return NULL;
+}
+
+bool is_func(const char *name) { return find_func(name) != NULL; }
+
+static void free_body(struct kfunc *f) {
+    if (f->busy) return;                      // çalışırken yeniden tanımlandı: eski gövde sızar (nadir)
+    for (int i = 0; i < f->n; i++) free(f->body[i]);
+    free(f->body);
+}
+
+static bool define_func(const char *name, char **v, int n) {
+    struct kfunc *f = find_func(name);
+    if (!f) {
+        if (nfuncs == MAX_FUNCS) { eprintf("kabuk: fonksiyon tablosu dolu (%d)\n", MAX_FUNCS); return false; }
+        f = &funcs[nfuncs++];
+        memset(f, 0, sizeof *f);
+        snprintf(f->name, sizeof f->name, "%s", name);
+    } else free_body(f);
+    f->busy = 0;
+    f->body = malloc((size_t)(n ? n : 1) * sizeof *f->body);
+    f->n = 0;
+    if (!f->body) return false;
+    for (int i = 0; i < n; i++) {
+        char *c = malloc(strlen(v[i]) + 1);
+        if (!c) break;
+        strcpy(c, v[i]);
+        f->body[f->n++] = c;
+    }
+    return true;
+}
+
+bool unset_func(const char *name) {
+    struct kfunc *f = find_func(name);
+    if (!f) return false;
+    free_body(f);
+    *f = funcs[--nfuncs];
+    return true;
+}
+
+void list_funcs(void) {
+    for (int i = 0; i < nfuncs; i++) {
+        printf("%s() {", funcs[i].name);
+        for (int k = 0; k < funcs[i].n; k++) printf(" %s%s", funcs[i].body[k], strcmp(funcs[i].body[k], ";;") ? ";" : "");
+        printf(" }\n");
+    }
+}
+
+int cmd_return(int argc, char **argv) {
+    if (!func_depth) { eprintf("return: sadece fonksiyon içinde\n"); return 2; }
+    returning = true;
+    return argc > 1 ? atoi(argv[1]) : last_status;
+}
+
+int cmd_local(int argc, char **argv) {
+    if (!func_depth) { eprintf("local: sadece fonksiyon içinde\n"); return 2; }
+    for (int i = 1; i < argc; i++) {
+        char *eq = strchr(argv[i], '=');
+        if (eq) *eq = '\0';
+        if (!var_char(argv[i][0], true) || nlocals == 64) { eprintf("local: %s kullanılamaz\n", argv[i]); return 1; }
+        struct local_save *l = &locals[nlocals++];
+        snprintf(l->name, sizeof l->name, "%s", argv[i]);
+        const char *old = var_get(argv[i]);
+        l->had = old != NULL;
+        l->old = NULL;
+        if (old && (l->old = malloc(strlen(old) + 1))) strcpy(l->old, old);
+        var_assign(argv[i], eq ? eq + 1 : "", false);
+    }
+    return 0;
+}
+
+static int exec_block(char **v, int from, int to);
+
+// argv[0] bir fonksiyonsa çalıştırır ve true döner
+bool call_func(int argc, char **argv) {
+    struct kfunc *f = find_func(argv[0]);
+    if (!f) return false;
+    if (func_depth >= FUNC_DEPTH) { eprintf("kabuk: %s: fonksiyonlar çok derin (en fazla %d)\n", f->name, FUNC_DEPTH); last_status = 2; return true; }
+    // Argümanlar tokbuf'ta; gövde onu ezer: kopyala
+    char **args = malloc((size_t)(argc + 1) * sizeof *args);
+    if (!args) { last_status = 1; return true; }
+    args[0] = posc > 0 ? posv[0] : "kabuk";
+    int na = 1;
+    for (int i = 1; i < argc; i++) {
+        args[na] = malloc(strlen(argv[i]) + 1);
+        if (args[na]) strcpy(args[na++], argv[i]);
+    }
+    args[na] = NULL;
+    char **saved_posv = posv;
+    int saved_posc = posc, saved_loop = loop_depth, base = nlocals;
+    posv = args;
+    posc = na;
+    loop_depth = 0;
+    func_depth++;
+    f->busy++;
+    last_status = 0;
+    exec_block(f->body, 0, f->n);
+    f->busy--;
+    func_depth--;
+    returning = false;
+    loop_depth = saved_loop;
+    posv = saved_posv;
+    posc = saved_posc;
+    while (nlocals > base) {                  // local değişkenleri geri yükle (ters sırada)
+        struct local_save *l = &locals[--nlocals];
+        if (l->had) var_assign(l->name, l->old ? l->old : "", false);
+        else var_unset(l->name);
+        free(l->old);
+    }
+    for (int i = 1; i < na; i++) free(args[i]);
+    free(args);
+    return true;
+}
+
+// ---- case: kabuk desenleri (* ? [a-z] [!x]) -----------------------------------------
+static const char *utf8_skip(const char *s) {
+    s++;
+    while ((*s & 0xC0) == 0x80) s++;
+    return s;
+}
+
+static bool glob(const char *p, const char *s) {
+    for (; *p; ) {
+        if (*p == '*') {
+            while (*p == '*') p++;
+            if (!*p) return true;
+            for (; *s; s = utf8_skip(s)) if (glob(p, s)) return true;
+            return glob(p, s);
+        }
+        if (!*s) return false;
+        if (*p == '?') { p = utf8_skip(p); s = utf8_skip(s); continue; }
+        if (*p == '[') {
+            const char *q = p + 1;
+            bool neg = *q == '!' || *q == '^', hit = false;
+            if (neg) q++;
+            for (bool first = true; *q && (first || *q != ']'); first = false) {
+                unsigned char a = (unsigned char)*q++, b = a;
+                if (*q == '-' && q[1] && q[1] != ']') { b = (unsigned char)q[1]; q += 2; }
+                if ((unsigned char)*s >= a && (unsigned char)*s <= b) hit = true;
+            }
+            if (*q == ']') {
+                if (hit == neg) return false;
+                p = q + 1;
+                s = utf8_skip(s);
+                continue;
+            }
+            // kapanmamış '[': düz karakter
+        }
+        if (*p == '\\' && p[1]) p++;
+        if (*p != *s) return false;
+        p++; s++;
+    }
+    return !*s;
+}
+
+// "a|b*)" maddesi kelimeyle eşleşiyor mu (desenlerde değişkenler açılır)
+static bool case_match(const char *head, const char *word) {
+    size_t l = strlen(head);
+    char *h = malloc(l + 1);
+    if (!h) return false;
+    memcpy(h, head, l + 1);
+    if (l && h[l - 1] == ')') h[--l] = '\0';
+    char *p = h;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '(') p++;
+    static char *tv[MAX_ARGS * 4];
+    int tc = tokenize(p, tv);
+    bool hit = false;
+    for (int i = 0; i < tc && !hit; i++) if (tv[i] != op_pipe && glob(tv[i], word)) hit = true;
+    if (tc == 0) hit = !*word;                // ""): boş kelime
+    free(h);
+    return hit;
 }
 
 static bool loop_interrupted(void) {
@@ -227,7 +528,6 @@ static bool loop_interrupted(void) {
     return true;
 }
 
-static int exec_block(char **v, int from, int to);
 
 // do ... done gövdesi; döngü devam etmeli mi (FLOW_NEXT) yoksa çıkılmalı mı
 static int run_body(char **v, int from, int to, bool *stop) {
@@ -240,8 +540,58 @@ static int run_body(char **v, int from, int to, bool *stop) {
 
 static int exec_block(char **v, int from, int to) {
     for (int i = from; i < to; ) {
-        if (aborted || exit_requested) return FLOW_EXIT;
+        if (aborted || exit_requested || returning) return FLOW_EXIT;
         const char *s = v[i];
+        char fname[32];
+        bool brace;
+        if (func_header(s, fname, sizeof fname, &brace) >= 0) {
+            int b = i + 1;
+            if (!brace) {
+                if (b >= to || !is_kw(v[b], "{")) return syntax("fonksiyon gövdesi '{' ile başlamalı: ad() { ...; }");
+                b++;
+            }
+            int e = find_kw(v, b, to, "}", NULL);
+            if (e < 0) return syntax("fonksiyon için '}' eksik");
+            last_status = define_func(fname, v + b, e - b) ? 0 : 1;
+            i = e + 1;
+            continue;
+        }
+        if (is_kw(s, "case")) {
+            int es = find_kw(v, i + 1, to, "esac", NULL);
+            if (es < 0) return syntax("'case' için 'esac' eksik");
+            static char *tv[MAX_ARGS * 4];
+            int tc = tokenize(after_kw(s), tv);
+            if (tc < 0) return syntax(tok_error);
+            if (tc < 1 || strcmp(tv[tc - 1], "in")) return syntax("case KELİME in desen) ...;; esac");
+            // Kelime (boşluklarla bölünmüş olabilir: birleştir) tokbuf'ta; maddeler onu ezer: kopyala
+            size_t wl = 0;
+            for (int k = 0; k < tc - 1; k++) wl += strlen(tv[k]) + 1;
+            char *word = malloc(wl + 1);
+            if (!word) return FLOW_EXIT;
+            size_t wp = 0;
+            for (int k = 0; k < tc - 1; k++) {
+                if (k) word[wp++] = ' ';
+                size_t l = strlen(tv[k]);
+                memcpy(word + wp, tv[k], l);
+                wp += l;
+            }
+            word[wp] = '\0';
+            int p = i + 1, ret = FLOW_NEXT;
+            bool done = false;
+            last_status = 0;
+            while (p < es && !ret) {
+                size_t hl = strlen(v[p]);
+                if (!hl || v[p][hl - 1] != ')') { free(word); return syntax("case: 'desen)' bekleniyor"); }
+                int semi = find_kw(v, p + 1, es, ";;", NULL);
+                if (semi < 0) semi = es;
+                if (!done && case_match(v[p], word)) { done = true; ret = exec_block(v, p + 1, semi); }
+                p = semi + 1;
+            }
+            free(word);
+            if (ret) return ret;
+            i = es + 1;
+            continue;
+        }
         if (is_kw(s, "if")) {
             int fi = find_kw(v, i + 1, to, "fi", NULL);
             if (fi < 0) return syntax("'if' için 'fi' eksik");
@@ -323,7 +673,8 @@ static int exec_block(char **v, int from, int to) {
             if (!loop_depth) return syntax("döngü dışında break/continue");
             return is_kw(s, "break") ? FLOW_BREAK : FLOW_CONT;
         }
-        if (is_kw(s, "then") || is_kw(s, "elif") || is_kw(s, "else") || is_kw(s, "fi") || is_kw(s, "do") || is_kw(s, "done")) {
+        if (is_kw(s, "then") || is_kw(s, "elif") || is_kw(s, "else") || is_kw(s, "fi") || is_kw(s, "do") || is_kw(s, "done")
+            || is_kw(s, "esac") || is_kw(s, ";;") || is_kw(s, "{") || is_kw(s, "}")) {
             static char m[64];
             snprintf(m, sizeof m, "beklenmeyen '%s'", s);
             char *sp = strchr(m + 13, ' ');

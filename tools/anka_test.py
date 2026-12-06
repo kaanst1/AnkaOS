@@ -588,6 +588,50 @@ def betik(t):
 
 
 @test
+def fonksiyon(t):
+    """Fonksiyonlar ve case: argümanlar, return, local, özyineleme; desenler, |, değişkenli desen."""
+    vm = t.vm()
+    vm.boot()
+    def out(cmd):
+        return "\n".join(l for l in vm.run(cmd).strip().split("\n") if not re.match(r"\[.* çıkış kodu \d+\]$", l))
+    expect(out("selam() { echo merhaba $1 $#; }; selam dünya x") == "merhaba dünya 2", "fonksiyon + argümanlar")
+    expect(out("selam 'iki kelime'") == "merhaba iki kelime 1", "fonksiyon sonraki satırda da tanımlı")
+    expect(out("f() { return 3; echo hayır; }; f; echo kod $?") == "kod 3", "return n")
+    expect(out("x=dış; g() { local x=iç; echo $x; }; g; echo $x") == "iç\ndış", "local")
+    expect(out("h() { local yeni=1; }; h; echo [$yeni]") == "[]", "local önceden yoksa silinir")
+    expect(out("f() { for i in 1 2 3; do if [ $i = 2 ]; then return 7; fi; echo i$i; done; echo son; }; f; echo $?")
+           == "i1\n7", "döngü içinden return")
+    expect(out("fak() { if [ $1 -le 1 ]; then echo 1; return; fi; local r=$(fak $(($1 - 1))); echo $(($1 * $r)); }; fak 5")
+           == "120", "özyineleme ve $( ) içinde fonksiyon")
+    expect(out("ok() { return 0; }; if ok; then echo evet; fi; ok && echo ve") == "evet\nve", "if / && koşulu")
+    expect(out("d() { x=$(return 5; echo iç); echo dış[$x]; }; d") == "dış[]", "$( ) içindeki return dış fonksiyonu bitirmez")
+    expect(out("function yaz2 { echo [$@]; }; yaz2 a b c") == "[a b c]", "function ad { }")
+    expect_in("yaz2() { echo [$@]; }", vm.run("set"))
+    expect_in("boru hattında", vm.run("selam | say"))
+    expect_in("sadece fonksiyon içinde", vm.run("return 1"))
+    expect_in("'}' eksik", vm.run("k() { echo a"))
+    vm.run("unset -f selam")
+    expect_in("Bilinmeyen komut", vm.run("selam"))
+    expect_in("çok derin", vm.run("sonsuz() { sonsuz; }; sonsuz"))
+    # case
+    expect(out("for w in elma armut kiraz 12 not.txt zz; do case $w in elma|armut) echo meyve;; k*) echo k;; "
+               "[0-9]*) echo sayı;; *.txt) echo metin;; *) echo diğer;; esac; done")
+           == "meyve\nmeyve\nk\nsayı\nmetin\ndiğer", "case desenleri")
+    expect(out("p='a*'; case abc in $p) echo eşleşti;; esac") == "eşleşti", "değişkenli desen")
+    expect(out("case çay in ?ay) echo tek-harf;; esac") == "tek-harf", "? bir UTF-8 karakter")
+    expect(out("case x in a) echo a;; esac; echo $?") == "0", "eşleşmeyen case 0")
+    expect_in("'esac' eksik", vm.run("case x in a) echo a;;"))
+    # Dosyadan: çok satırlı fonksiyon + case
+    lines = ["tur() {", "    case $1 in", "        -h|--yardım)", "            echo yardım", "            ;;",
+             "        [a-z]*) echo kelime:$1 ;;", "        *)", "            echo bilinmiyor", "            return 4", "    esac", "}",
+             "for a in $@; do tur $a; done", "tur 9; echo son $?"]
+    vm.run("rm /ev/c.sh 2> /tmp/x")
+    for l in lines:
+        vm.run("echo '" + l + "' >> /ev/c.sh")
+    expect(out("kabuk /ev/c.sh -h abc") == "yardım\nkelime:abc\nbilinmiyor\nson 4", "betikte fonksiyon + case")
+
+
+@test
 def zamanla(t):
     """Zamanlayıcı: cron ifadeleri, ekle/sil, @her, dakika tetiklemesi, @acilis ve açılışta servis."""
     disk = blank_disk(t.path("disk.img"), 64)

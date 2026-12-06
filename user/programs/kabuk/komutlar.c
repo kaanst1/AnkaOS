@@ -352,6 +352,8 @@ const char *builtins[][2] = {
     { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
     { "if",      "if [ -d /ev ]; then ...; elif ...; else ...; fi" },
     { "for",     "for x in a b $L; do ...; done; while/until koşul; do ...; done; break, continue" },
+    { "case",    "case $x in a|b) ...;; *.txt) ...;; *) ...;; esac (desen: * ? [a-z] [!x])" },
+    { "ad()",    "fonksiyon: selam() { echo merhaba $1; }; selam dünya; return n, local AD=değer, unset -f ad" },
     { "test",    "[ -e/-f/-d yol ], [ -z/-n s ], [ a = b ], [ 5 -lt 7 ] (-eq -ne -le -gt -ge), ! ile değil" },
     { "$(..)",   "komut çıktısı: n=$(ls | say), for f in $(ls /ev); do ...; done" },
     { "$((..))", "aritmetik: i=$((i + 1)), $(( (2+3)*4 % 7 )), karşılaştırma 1/0" },
@@ -455,8 +457,17 @@ bool run_internal(int argc, char **argv) {
     }
     else if (!strcmp(c, "set")) {
         for (int i = 0; i < nvars; i++) printf("%s%s=%s\n", getenv(vars[i].name) ? "export " : "", vars[i].name, vars[i].value);
+        list_funcs();
     }
-    else if (!strcmp(c, "unset")) for (int i = 1; i < argc; i++) var_unset(argv[i]);
+    else if (!strcmp(c, "unset")) {
+        bool f = argc > 1 && !strcmp(argv[1], "-f");
+        for (int i = f ? 2 : 1; i < argc; i++) {
+            if (f) { if (!unset_func(argv[i])) { eprintf("unset: %s diye bir fonksiyon yok\n", argv[i]); last_status = 1; } }
+            else var_unset(argv[i]);
+        }
+    }
+    else if (!strcmp(c, "return")) last_status = cmd_return(argc, argv);
+    else if (!strcmp(c, "local")) last_status = cmd_local(argc, argv);
     else if (!strcmp(c, "export")) {        // ortama koy: başlatılan programlar görür (getenv)
         if (argc == 1) {
             static char env[8192];

@@ -4,7 +4,7 @@
 //   ayristir.c  kelimelere bölme, tırnaklar, değişkenler, $(( )), $( )
 //   komutlar.c  kabuk komutları (ls, cd, cat, test...), program başlatma, yardım
 //   boru.c      boru hatları ve yönlendirmeler (| > >> 2> 2>&1)
-//   betik.c     ; && ||, if/for/while, betik dosyaları, source
+//   betik.c     ; && ||, if/for/while/case, fonksiyonlar, betik dosyaları, source
 #ifndef KABUK_H
 #define KABUK_H
 #include "anka.h"
@@ -88,5 +88,12 @@ void run_pipeline(char **tok, int ntok);
 // ---- betik.c ----
 void run_text(const char *text);                             // satır ya da betik metni
 int run_file(const char *path);                              // source / betik dosyası; çıkış kodu
+extern bool returning;                                       // return: fonksiyon gövdesi biter
+bool is_func(const char *name);
+bool call_func(int argc, char **argv);                       // argv[0] fonksiyonsa çalıştırır
+bool unset_func(const char *name);
+void list_funcs(void);                                       // set: tanımlı fonksiyonlar
+int cmd_return(int argc, char **argv);                       // çıkış kodu
+int cmd_local(int argc, char **argv);
 
 #endif

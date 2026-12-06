@@ -57,6 +57,7 @@ bool is_assignment(const char *t) {
 }
 
 // ---- $(( )) aritmetiği: tamsayı; + - * / % ( ), karşılaştırma (< <= > >= == !=, 1/0), değişken adları
+// (AD, $AD, ${AD}, $1-$9, $#, $?)
 static const char *ap;
 static bool aerr;
 static long a_cmp(void);
@@ -68,7 +69,25 @@ static long a_prim(void) {
     if (*ap == '+') { ap++; return a_prim(); }
     if (*ap == '!') { ap++; return !a_prim(); }
     if (*ap >= '0' && *ap <= '9') { long v = 0; while (*ap >= '0' && *ap <= '9') v = v * 10 + (*ap++ - '0'); return v; }
-    if (*ap == '$') ap++;
+    if (*ap == '$') {
+        ap++;
+        if (*ap >= '0' && *ap <= '9') {               // $1 ... $9: konumsal argüman
+            int k = *ap++ - '0';
+            return k < posc && posv[k] ? atoi(posv[k]) : 0;
+        }
+        if (*ap == '#') { ap++; return posc > 0 ? posc - 1 : 0; }
+        if (*ap == '?') { ap++; return last_status; }
+        bool br = *ap == '{';                         // ${AD}
+        if (br) ap++;
+        if (!var_char(*ap, true)) { aerr = true; return 0; }
+        char name[32];
+        size_t n = 0;
+        while (var_char(*ap, n == 0)) { if (n < sizeof name - 1) name[n++] = *ap; ap++; }
+        name[n] = '\0';
+        if (br) { if (*ap == '}') ap++; else aerr = true; }
+        const char *v = var_get(name);
+        return v ? atoi(v) : 0;
+    }
     if (var_char(*ap, true)) {
         char name[32];
         size_t n = 0;
@@ -241,9 +260,10 @@ static size_t cmd_subst(const char *s, size_t *w, char **argv, int argc) {
             close(p[0]);
             if (ypid > 0) {
                 int prev = set_stdout(p[1]);
-                bool was_exit = exit_requested;
+                bool was_exit = exit_requested, was_ret = returning;
                 run_text(inner);
-                exit_requested = was_exit;        // $( ) içindeki exit sadece onu bitirir
+                exit_requested = was_exit;        // $( ) içindeki exit / return sadece onu bitirir
+                returning = was_ret;
                 set_stdout(prev);
                 close(p[1]);
                 wait_pid(ypid, true);

@@ -21,7 +21,7 @@ make test   # otomatik testler (~1,5 dk): açılış, kabuk, betikler, diskler, 
 `make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
 ok tuşları dahil) kabuğa gider.
 
-**Testler:** `make test` 25 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+**Testler:** `make test` 26 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
 QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
@@ -59,6 +59,10 @@ sadece o komuta verir; `ortam` programı listeler.
 **Betikler:** `if/elif/else/fi`, `for x in …`, `while`/`until … do … done`, `break`/`continue`, `[ … ]`/`test`,
 `$((i + 1))`; `kabuk betik.sh a b` ya da doğrudan `/ev/betik.sh` (ELF olmayan dosya kabukla çalışır), `$0 $1 $# $@`,
 `shift`, `exit n`, `source dosya`, `kabuk -c 'komut'`, `a & b` (a arka planda), `$!` ve `wait [no]`. Tırnaksız değişkenler boşluktan kelimelere bölünür.
+**Fonksiyonlar:** `selam() { echo merhaba $1; }` (ya da `function selam { …; }`), `selam dünya`; içinde `$1 $# $@`,
+`return n`, `local AD=değer` (fonksiyon bitince eski değer döner), özyineleme (en fazla 32 derinlik). `set` tanımlıları
+listeler, `unset -f ad` siler. Fonksiyonlar boru hattında ve arka planda (`&`) çalıştırılamaz.
+**case:** `case $dosya in *.txt) …;; [0-9]*|-h) …;; *) …;; esac` (desenler: `*`, `?`, `[a-z]`, `[!x]`, `|` ile seçenek).
 **Komut yerine koyma:** `n=$(cat x | say)`, `for f in $(ls); do …`, `"$(komut)"` (iç içe olabilir; komut kabuk
 değişkenlerini görür, sondaki satır sonları atılır).
 **Zamanlanmış görevler:** `zamanla ekle "*/10 9-17 * * 1-5" komut` (cron biçimi: dakika saat gün ay
@@ -302,7 +306,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük, aç/kapat; Ayarlar'da Görevler sayfası)
 - [x] Bildirimler (`bildir`; pencere yöneticisinde odak almayan üst katman)
 - [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır
-- [x] Kabuk betikleri: if/for/while/until, test, `$(( ))`, argümanlar, source, `kabuk -c`
+- [x] Kabuk betikleri: if/for/while/until/case, fonksiyonlar, test, `$(( ))`, argümanlar, source, `kabuk -c`
 - [x] Ortam değişkenleri: kernel'de görev başına (`getenv`/`setenv`), `export`, `A=1 program`, `ortam`
 - [x] Kabukta değişkenler (`$A`, `$?`, `~`), `;` `&&` `||` zincirleri, `/ev/.kabukrc`
 - [x] Kabukta satır düzenleme (←/→, Home/End, Delete, Ctrl+U/K; terminalde `ESC [ n D/C` imleç hareketi)
