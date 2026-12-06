@@ -2,7 +2,7 @@
 #include "kabuk.h"
 
 // ---- boru hatları: a | b | c > dosya ---------------------------------------------
-// İlk aşama kabuk/çekirdek komutu, fonksiyon ya da program olabilir; sonrakiler program ya da fonksiyon.
+// Her aşama program, fonksiyon ya da kabuk/çekirdek komutu olabilir (ilk aşama bu kabukta, sonrakiler alt kabukta).
 // "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır; "< dosya" ise başına
 // 'oku dosya' (ilk aşamanın girişi ona bağlı boru olur; kabuk komutu/fonksiyonsa set_stdin ile).
 // "<<< metin" (ve betik.c'nin ona çevirdiği "<< SON" belgesi): metin geçici dosyaya yazılır,
@@ -82,14 +82,10 @@ void run_pipeline(char **tok, int ntok) {
             last_status = 2;
             return;
         }
-    for (int i = 1; i < n; i++) {
-        if (!func[i] && !program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
-            color(RENK_KIRMIZI);
-            printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları program olmalı\n", stage_argv[i][0]);
-            color(RENK_NORMAL);
-            return;
-        }
-    }
+    // Sonraki aşamalardaki kabuk komutları (cat, echo, printf, read, test...) da fonksiyonlar gibi
+    // alt kabukta çalışır (değişiklikleri bu kabuğa yansımaz, sh gibi); bilinmeyen ad orada hata verir
+    for (int i = 1; i < n; i++)
+        if (!func[i] && !program_path(stage_argv[i][0], paths[i], sizeof paths[i])) func[i] = true;
 
     // < dosya: 'oku dosya' sürecinden gelen boru (dosya yoksa hiçbir aşama başlamaz, sh gibi)
     int in_fd = -1;

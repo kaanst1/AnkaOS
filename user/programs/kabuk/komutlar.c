@@ -602,7 +602,7 @@ const char *builtins[][2] = {
     { "kill",    "görevi durdur: kill <id>" },
     { "wait",    "arka plan işini bekle: wait [no] ($! son başlatılan)" },
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
-    { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
+    { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt (kabuk komutları da: ... | cat)" },
     { "<",       "girişi dosyadan: say < not.txt, while read s; do ...; done < liste.txt" },
     { "<< SON",  "burada belge: sonraki satırlar SON satırına kadar giriş olur ('SON': $ açılmaz, <<-: baştaki sekmeler atılır)" },
     { "<<<",     "metin girişi: read a b <<< \"$satir\", say <<< 'bir iki'" },
