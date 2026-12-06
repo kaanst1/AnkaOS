@@ -280,9 +280,12 @@ int exec_argv(const char *path, char **argv, int argc, char **out, const char **
         *exec_path = path;
         return argc;
     }
+    if (argc >= MAX_ARGS) {             // betik: "kabuk <dosya>" bir yer daha kaplar
+        eprintf("kabuk: %s: betiğe en fazla %d argüman verilebilir\n", argv[0], MAX_ARGS - 2);
+        return -1;
+    }
     out[0] = "kabuk";
     out[1] = (char *)path;
-    if (argc > MAX_ARGS) argc = MAX_ARGS;
     for (int i = 1; i < argc; i++) out[i + 1] = argv[i];
     *exec_path = "/bin/kabuk";
     return argc + 1;
@@ -296,6 +299,7 @@ static bool run_program(int argc, char **argv, bool background) {
     char *xargv[MAX_ARGS + 2];
     const char *xpath;
     int xargc = exec_argv(path, argv, argc, xargv, &xpath);
+    if (xargc < 0) { last_status = 2; return true; }
     long pid = spawn(xpath, xargv, xargc);
     if (pid < 0) { error(argv[0], "başlatılamadı", pid); last_status = 126; return true; }
     last_status = 0;

@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ANKAOS_VERSION "0.38"
+#define ANKAOS_VERSION "0.39"
 
 #define UI_COLOR_ANKA 0xF48C06
 #define UI_COLOR_TEXT 0xE0DED4
@@ -19,3 +19,6 @@ void ui_refresh_clock(void);               // saat biçimi/farkı değişti: üs
 void panic_screen(void);
 void ui_task(void *arg);                // UI görevinin giriş fonksiyonu
 uint64_t ui_spawn_demo(bool busy);      // demo penceresi + görevi; görev id (0: hata)
+// Bildirim: sağ üstte birkaç saniye görünen kutu (sırayla, tıklayınca kapanır). Her görevden çağrılabilir.
+void ui_notify(const char *text);
+const char *ui_notify_history(int i);   // i. en yeni bildirim ("SS:DD metin"), yoksa NULL

@@ -51,3 +51,6 @@ void wm_mouse_pos(int64_t *x, int64_t *y);
 void wm_set_topbar_handler(void (*fn)(int64_t x));
 void wm_set_change_handler(void (*fn)(void));   // pencere açıldı/kapandı/odak değişti
 struct window *wm_focused(void);   // öndeki görünür pencere (yoksa NULL)
+// Üst katman (ör. bildirim): pencerelerin üstüne, imlecin altına çizilir; odak almaz.
+// s = NULL kaldırır. Üzerine tıklanırsa on_click çağrılır (tıklama pencerelere geçmez).
+void wm_set_overlay(struct surface *s, int64_t x, int64_t y, void (*on_click)(void));

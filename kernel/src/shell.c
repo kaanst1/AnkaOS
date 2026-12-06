@@ -155,6 +155,26 @@ static void cmd_uptime(int argc, char **argv) {
     kprintf("Açık kalma süresi: %lu sa %lu dk %lu sn (%lu ms)\n", s / 3600, (s / 60) % 60, s % 60, ms);
 }
 
+// bildir metin...: sağ üstte bildirim gösterir; argümansız: son bildirimler
+static void cmd_bildir(int argc, char **argv) {
+    if (argc < 2) {
+        if (!ui_notify_history(0)) { kprintf("Henüz bildirim yok. Örnek: bildir Toplantı 10 dakika sonra\n"); return; }
+        for (int i = 19; i >= 0; i--) {
+            const char *h = ui_notify_history(i);
+            if (h) kprintf("  %s\n", h);
+        }
+        return;
+    }
+    char text[1024];                    // ui_notify gerekirse karakter sınırında kısaltıp "..." ekler
+    size_t n = 0;
+    for (int i = 1; i < argc && n < sizeof text - 1; i++) {
+        if (i > 1) text[n++] = ' ';
+        for (const char *p = argv[i]; *p && n < sizeof text - 1; p++) text[n++] = *p;
+    }
+    text[n] = 0;
+    ui_notify(text);
+}
+
 static void cmd_about(int argc, char **argv) {
     (void)argc; (void)argv;
     console_set_color(COLOR_PROMPT);
@@ -1071,6 +1091,7 @@ static const struct command commands[] = {
     { "ses",     "ses: ses [test|bip|0-100|sustur]",   cmd_ses },
     { "ag",      "ağ durumu: ag [yenile]",             cmd_ag },
     { "ping",    "ping adres|alan_adı [sayı]",         cmd_ping },
+    { "bildir",  "bildirim göster: bildir metin",      cmd_bildir },
     { "dns",     "alan adı çöz: dns alan_adı",         cmd_dns },
     { "getir",   "HTTP GET: getir http://... [dosya]", cmd_getir },
     { "about",   "AnkaOS hakkında",                    cmd_about },

@@ -43,7 +43,10 @@ static bool run_segment(const char *seg) {
     for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
     nest++;
     if (piped) run_pipeline(cmd, cmdc);
-    else keep = execute(cmdc > MAX_ARGS ? MAX_ARGS : cmdc, cmd);
+    else if (cmdc > MAX_ARGS) {         // sessizce kesmek yerine hata (kernel en fazla MAX_ARGS alır)
+        eprintf("kabuk: çok fazla argüman: %d (en fazla %d; boşluklu metni tırnak içine alın)\n", cmdc - 1, MAX_ARGS - 1);
+        last_status = 2;
+    } else keep = execute(cmdc, cmd);
     nest--;
     for (int i = 0; i < first; i++) {
         if (saved[i]) { setenv(names[i], saved[i]); free(saved[i]); }

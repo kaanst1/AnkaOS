@@ -18,6 +18,7 @@
 #include "uwin.h"
 #include "process.h"
 #include "vfs.h"
+#include "sound.h"
 
 #define COLOR_SKY_TOP    0x1B1F3B
 #define COLOR_SKY_BOTTOM 0xE85D04
@@ -35,6 +36,7 @@ static uint8_t last_second = 0xFF;
 static int64_t clock_x;             // saatin başladığı x (üst çubukta düğmeler bununla çakışmasın)
 
 static struct window *term_win, *sys_win, *about_win;
+static void notify_poll(void);
 
 // ---- üst çubuk ---------------------------------------------------------------
 
@@ -367,8 +369,157 @@ void ui_poll(void) {
         next_sysmon_update = now + TIMER_HZ / 2;
         sysmon_paint();
     }
+    notify_poll();
     wm_flush();
     gui_unlock();
+}
+
+// ---- bildirimler -------------------------------------------------------------
+// ui_notify herhangi bir görevden kuyruğa ekler; UI görevi sırayla gösterir (wm üst katmanı:
+// pencerelerin üstünde ama odak almaz, klavye öndeki pencerede kalır).
+
+#define NOTIF_LEN   160
+#define NOTIF_QUEUE 8
+#define NOTIF_HIST  20
+#define TOAST_W     340
+#define TOAST_PAD   14
+#define TOAST_LINES 4
+
+static char notif_q[NOTIF_QUEUE][NOTIF_LEN];
+static int nq_head, nq_len;
+static char notif_hist[NOTIF_HIST][NOTIF_LEN + 8];     // en yeni başta: "SS:DD metin"
+static int nh_len;
+static struct surface *toast;
+static uint64_t toast_until;
+static volatile bool toast_dismiss;
+
+// Karakter ortasında kesmez; sığmazsa sonu "..." olur
+static size_t copy_utf8(char *dst, const char *src, size_t cap) {
+    size_t n = 0;
+    while (src[n] && n < cap - 1) n++;
+    bool cut = src[n] != 0;
+    if (cut) {
+        n = cap - 4;
+        while (n > 0 && ((uint8_t)src[n] & 0xC0) == 0x80) n--;
+    }
+    for (size_t i = 0; i < n; i++) dst[i] = src[i] == '\n' || src[i] == '\t' ? ' ' : src[i];
+    if (cut) { dst[n++] = '.'; dst[n++] = '.'; dst[n++] = '.'; }
+    dst[n] = 0;
+    return n;
+}
+
+void ui_notify(const char *text) {
+    struct rtc_time t;
+    rtc_read(&t);
+    char line[NOTIF_LEN];
+    copy_utf8(line, text, sizeof line);
+    uint64_t f = irq_save();
+    if (nq_len < NOTIF_QUEUE) {
+        int k = (nq_head + nq_len++) % NOTIF_QUEUE;
+        for (int i = 0; i < NOTIF_LEN; i++) notif_q[k][i] = line[i];
+    }
+    for (int i = (nh_len < NOTIF_HIST ? nh_len : NOTIF_HIST - 1); i > 0; i--)
+        for (int j = 0; j < NOTIF_LEN + 8; j++) notif_hist[i][j] = notif_hist[i - 1][j];
+    if (nh_len < NOTIF_HIST) nh_len++;
+    ksnprintf(notif_hist[0], sizeof notif_hist[0], "%02u:%02u %s", t.hour, t.minute, line);
+    irq_restore(f);
+}
+
+const char *ui_notify_history(int i) { return i >= 0 && i < nh_len ? notif_hist[i] : NULL; }
+
+static void toast_click(void) { toast_dismiss = true; }
+
+// Metni genişliğe göre kelime kelime satırlara böler; sığmayan son satır "..." ile biter
+static int wrap(const char *text, int64_t maxw, char lines[TOAST_LINES][NOTIF_LEN]) {
+    int n = 0;
+    const char *p = text;
+    while (*p && n < TOAST_LINES) {
+        while (*p == ' ') p++;
+        size_t len = 0, fit = 0;
+        char buf[NOTIF_LEN];
+        for (;;) {                           // kelime ekleyerek ilerle
+            size_t e = len;
+            while (p[e] == ' ') e++;
+            while (p[e] && p[e] != ' ') e++;
+            if (e == len) break;
+            for (size_t i = 0; i < e; i++) buf[i] = p[i];
+            buf[e] = 0;
+            if (gfx_text_width(buf) > maxw) break;
+            len = fit = e;
+            if (!p[e]) break;
+        }
+        if (!fit) {                          // tek kelime bile sığmıyor: karakter karakter kes
+            size_t e = 0;
+            for (;;) {
+                size_t nx = e + 1;
+                while (p[nx] && ((uint8_t)p[nx] & 0xC0) == 0x80) nx++;
+                for (size_t i = 0; i < nx; i++) buf[i] = p[i];
+                buf[nx] = 0;
+                if (!p[e] || gfx_text_width(buf) > maxw) break;
+                e = nx;
+            }
+            fit = e ? e : 1;
+        }
+        for (size_t i = 0; i < fit; i++) lines[n][i] = p[i];
+        lines[n][fit] = 0;
+        p += fit;
+        n++;
+    }
+    while (*p == ' ') p++;
+    if (*p && n == TOAST_LINES) {            // kalan var: son satırın sonuna "..."
+        char *l = lines[n - 1];
+        size_t len = 0;
+        while (l[len]) len++;
+        for (;;) {
+            l[len] = '.'; l[len + 1] = '.'; l[len + 2] = '.'; l[len + 3] = 0;
+            if (gfx_text_width(l) <= maxw || len == 0) break;
+            do len--; while (len > 0 && ((uint8_t)l[len] & 0xC0) == 0x80);
+        }
+    }
+    return n;
+}
+
+static void toast_show(const char *text) {
+    char lines[TOAST_LINES][NOTIF_LEN];
+    int n = wrap(text, TOAST_W - 2 * TOAST_PAD - 6, lines);
+    int64_t h = TOAST_PAD + 20 + n * 18 + TOAST_PAD - 2;
+    toast = surface_create(TOAST_W, h);
+    if (!toast) return;
+    surf_fill(toast, 0, 0, TOAST_W, h, 0x3A3D5C);                 // kenarlık
+    surf_fill(toast, 1, 1, TOAST_W - 2, h - 2, 0x23263A);
+    surf_fill(toast, 1, 1, 4, h - 2, UI_COLOR_ANKA);               // sol şerit
+    struct rtc_time t;
+    rtc_read(&t);
+    char hm[8];
+    ksnprintf(hm, sizeof hm, "%02u:%02u", t.hour, t.minute);
+    surf_text(toast, TOAST_PAD + 6, TOAST_PAD - 2, "Bildirim", UI_COLOR_ANKA, GFX_TRANSPARENT);
+    surf_text(toast, TOAST_W - TOAST_PAD - gfx_text_width(hm), TOAST_PAD - 2, hm, COLOR_DIM, GFX_TRANSPARENT);
+    for (int i = 0; i < n; i++)
+        surf_text(toast, TOAST_PAD + 6, TOAST_PAD + 20 + i * 18, lines[i], UI_COLOR_TEXT, GFX_TRANSPARENT);
+    wm_set_overlay(toast, gfx_width() - TOAST_W - 16, WM_TOPBAR_H + 12, toast_click);
+    // Uzun metin daha uzun kalır: 5 sn + satır başına 1.5 sn
+    toast_until = timer_ticks() + (uint64_t)(5000 + 1500 * (n - 1)) * TIMER_HZ / 1000;
+    toast_dismiss = false;
+    if (sound_ready() && sound_get_master() > 0) {             // kısa, yumuşak iki nota
+        sound_tone(880, 90, 35, SOUND_SINE, 0);
+        sound_tone(1175, 140, 35, SOUND_SINE, 100);
+    }
+}
+
+static void notify_poll(void) {
+    if (toast && (toast_dismiss || timer_ticks() >= toast_until)) {
+        wm_set_overlay(NULL, 0, 0, NULL);
+        surface_destroy(toast);
+        toast = NULL;
+    }
+    if (toast || !nq_len) return;
+    char text[NOTIF_LEN];
+    uint64_t f = irq_save();
+    for (int i = 0; i < NOTIF_LEN; i++) text[i] = notif_q[nq_head][i];
+    nq_head = (nq_head + 1) % NOTIF_QUEUE;
+    nq_len--;
+    irq_restore(f);
+    toast_show(text);
 }
 
 // UI görevi: fare, saat ve canlı pencereler shell ne yaparsa yapsın akmaya devam eder

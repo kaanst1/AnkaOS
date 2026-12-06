@@ -67,6 +67,10 @@ haftanın-günü; `*`, `*/n`, `a-b`, `a,b`), `zamanla ekle @her 5dk komut`, `@ac
 sayfasından da yapılır: görev listesi ve sonraki çalışma zamanları, aç/kapat kutusu, sil, yeni görev ekleme
 (`ayarlar gorevler` doğrudan bu sayfayı açar).
 
+**Bildirimler:** `bildir "Toplantı 10 dakika sonra"` ekranın sağ üstünde birkaç saniye görünen bir kutu açar
+(kısa bir ses de çalar; tıklayınca kapanır, klavye odağını almaz). Argümansız `bildir` son 20 bildirimi listeler.
+Zamanlanmış hatırlatıcı için: `zamanla ekle "0 9 * * 1-5" bildir "Günaydın"`.
+
 **FAT32 disk:** `make run` ikinci bir disk olarak `anka-fat.img` (64 MB FAT32, `mkfs.fat` ile; Mac'te
 `brew install dosfstools mtools`) bağlar, AnkaOS onu `/fat`'e bağlar. Uzun dosya adları (Türkçe dahil) okunur
 ve yazılır; Mac'ten `mdir -i anka-fat.img ::`, `mcopy -i anka-fat.img dosya ::/` ile erişilebilir. `fat`
@@ -288,6 +292,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabukta `a & b`, `$!`, `wait`; programa 1 KiB'a kadar argüman (eskiden 128 bayt)
 - [x] Dayanıklılık testi: 1000 turluk karışık iş yükünde bellek/görev sızıntısı yok (`mem ham`)
 - [x] Zamanlanmış görevler: `zamanla` (cron ifadeleri, `@her`, `@acilis`, açılışta servis, günlük, aç/kapat; Ayarlar'da Görevler sayfası)
+- [x] Bildirimler (`bildir`; pencere yöneticisinde odak almayan üst katman)
 - [x] Komut yerine koyma `$(komut)`; programlar ebeveynin çıktısını devralır
 - [x] Kabuk betikleri: if/for/while/until, test, `$(( ))`, argümanlar, source, `kabuk -c`
 - [x] Ortam değişkenleri: kernel'de görev başına (`getenv`/`setenv`), `export`, `A=1 program`, `ortam`

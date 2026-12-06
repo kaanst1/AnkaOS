@@ -58,6 +58,13 @@ void run_pipeline(char **tok, int ntok) {
 
     char paths[MAX_STAGES + 1][300];
     bool internal0 = !program_path(stage_argv[0][0], paths[0], sizeof paths[0]);
+    for (int i = 0; i < n; i++)
+        if (stage_argc[i] > MAX_ARGS) {
+            eprintf("kabuk: %s: çok fazla argüman: %d (en fazla %d; boşluklu metni tırnak içine alın)\n",
+                    stage_argv[i][0], stage_argc[i] - 1, MAX_ARGS - 1);
+            last_status = 2;
+            return;
+        }
     for (int i = 1; i < n; i++) {
         if (!program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
             color(RENK_KIRMIZI);
@@ -94,11 +101,10 @@ void run_pipeline(char **tok, int ntok) {
         int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
         // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
         char *args[MAX_ARGS + 2];
-        int ac = stage_argc[i] < MAX_ARGS ? stage_argc[i] : MAX_ARGS;
         const char *xpath;
-        ac = exec_argv(paths[i], stage_argv[i], ac, args, &xpath);
-        pids[i] = spawn_io(xpath, args, ac, in, out);
-        if (pids[i] < 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
+        int ac = exec_argv(paths[i], stage_argv[i], stage_argc[i], args, &xpath);
+        pids[i] = ac < 0 ? -1 : spawn_io(xpath, args, ac, in, out);
+        if (pids[i] < 0 && ac >= 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
         else alive++;
     }
     // Çocuklara verilen uçların kendi kopyalarını kapat: yoksa okuyanlar hiç EOF görmez

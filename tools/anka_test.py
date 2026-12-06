@@ -941,6 +941,47 @@ def zamanlayici(t):
 
 
 @test
+def bildirim(t):
+    """Bildirimler: sağ üstte kutu (odak almaz), kendiliğinden kapanır, geçmiş, zamanla'dan; argüman sınırı hatası."""
+    try:
+        from PIL import Image
+    except ImportError:
+        t.note("Pillow yok: ekran denetimi atlandı")
+        Image = None
+    vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64))
+    vm.boot()
+    expect_in("Henüz bildirim yok", vm.run("bildir"))
+    vm.run('bildir "Toplantı 10 dakika sonra"')
+    time.sleep(0.5)
+    def accent():              # kutunun sol şeridi: x = 1280 - 340 - 16 + 2, y = 28 + 12 + 10
+        return Image.open(vm.screenshot("ekran")).convert("RGB").getpixel((926, 50))
+    if Image:
+        expect(accent() == (0xF4, 0x8C, 0x06), f"bildirim kutusu görünmüyor: {accent()}")
+    expect_in("hâlâ terminal", vm.run("echo hâlâ terminal"))      # klavye odağı terminalde kaldı
+    if Image:
+        time.sleep(6)
+        expect(accent() != (0xF4, 0x8C, 0x06), "bildirim 6.5 sn sonra kapanmadı")
+    uzun = "uzun " * 60
+    vm.run(f'bildir "{uzun}"')
+    hist = vm.run("bildir")
+    expect("Toplantı 10 dakika sonra" in hist and "uzun uzun" in hist, f"geçmiş:\n{hist}")
+    # 16'dan fazla argüman sessizce kesilmez: hata
+    out = vm.run("bildir " + " ".join(str(i) for i in range(20)))
+    expect_in("çok fazla argüman", out)
+    expect("0 1 2" not in vm.run("bildir"), "fazla argümanlı bildirim gösterilmemeli")
+    vm.run("echo 'echo $#' > /tmp/say.sh")
+    expect_in("en fazla 14", vm.run("/tmp/say.sh " + " ".join("x" * 15)))
+    expect(vm.run("/tmp/say.sh " + " ".join("x" * 14)).strip() == "14", "betiğe 14 argüman")
+    # zamanla'dan hatırlatıcı
+    vm.run("zamanla ekle @her 1sn bildir 'zamanlı hatırlatma'")
+    deadline = time.time() + 15
+    while "zamanlı hatırlatma" not in vm.run("bildir"):
+        expect(time.time() < deadline, "zamanla'dan bildirim gelmedi")
+        time.sleep(1)
+    vm.run("zamanla sil 1")
+
+
+@test
 def ayarlar(t):
     """Ayarlar: ayar komutu, doğrulama, elle bozulmuş dosya, elektrik kesintisi; Ağ sayfasında Mark adresi ve bağlantı."""
     disk = blank_disk(t.path("disk.img"), 64)

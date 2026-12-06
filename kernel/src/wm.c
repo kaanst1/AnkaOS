@@ -124,6 +124,23 @@ static void draw_window(struct surface *s, struct window *w, bool active) {
     surf_blit(s, c.x, c.y, w->client, 0, 0, c.w, c.h);
 }
 
+static struct surface *overlay;
+static int64_t ov_x, ov_y;
+static void (*ov_click)(void);
+
+static struct rect overlay_rect(void) {
+    return (struct rect){ ov_x, ov_y, overlay->w + SHADOW, overlay->h + SHADOW };
+}
+
+void wm_set_overlay(struct surface *s, int64_t x, int64_t y, void (*on_click)(void)) {
+    if (overlay) wm_invalidate(overlay_rect());
+    overlay = s;
+    ov_x = x;
+    ov_y = y;
+    ov_click = on_click;
+    if (overlay) wm_invalidate(overlay_rect());
+}
+
 static void compose(struct rect r) {
     surf_set_clip(back, r);
     surf_blit(back, r.x, r.y, bg, r.x, r.y, r.w, r.h);
@@ -133,6 +150,10 @@ static void compose(struct rect r) {
         if (!w->visible) continue;
         if (rect_empty(rect_intersect(outer_rect(w), r))) continue;
         draw_window(back, w, w == top);
+    }
+    if (overlay && !rect_empty(rect_intersect(overlay_rect(), r))) {
+        surf_shade(back, ov_x + SHADOW, ov_y + SHADOW, overlay->w, overlay->h, 70);
+        surf_blit(back, ov_x, ov_y, overlay, 0, 0, overlay->w, overlay->h);
     }
     draw_cursor(back);
     surf_reset_clip(back);
@@ -337,7 +358,9 @@ void wm_mouse(int64_t x, int64_t y, uint8_t buttons) {
     }
     mouse_buttons = buttons;
 
-    if (left && !was_left) click(x, y);
+    if (left && !was_left && overlay && x >= ov_x && x < ov_x + overlay->w && y >= ov_y && y < ov_y + overlay->h) {
+        if (ov_click) ov_click();
+    } else if (left && !was_left) click(x, y);
     else if (!left) {
         dragging = NULL;
         if (pressed && was_left && pressed->on_mouse)
