@@ -64,7 +64,11 @@ sadece o komuta verir; `ortam` programı listeler.
 listeler, `unset -f ad` siler. Boru hattında (`echo abc | f | say`) ve arka planda (`f &`) da çalışır: ilk aşamadaysa
 bu kabukta, değilse tanımları ve değişkenleri taşıyan ayrı bir kabuk sürecinde.
 **Grup:** `{ echo a; echo b; } | say`, `{ …; } > dosya`, `{ …; } &` — komutlar bu kabukta çalışır (değişkenler kalır).
-Grup ifadenin başında olmalı (`echo x | { …; }` desteklenmiyor).
+Boru hattının sağında da blok olabilir: `echo x | { …; }`, `cat f | while …; done | say` (alt kabukta çalışır;
+içinde değişen değişkenler dışarı yansımaz).
+**read:** `read [-r] [-p istem] ad soyad` standart girişten bir satır okur (son ada satırın kalanı; ad yoksa `REPLY`).
+Klavyeden satır düzenleyiciyle, borudan bayt bayt okur; EOF'ta 1 döner. Örnek:
+`cat /ev/liste.txt | while read ad not; do echo "$ad: $not"; done`.
 **case:** `case $dosya in *.txt) …;; [0-9]*|-h) …;; *) …;; esac` (desenler: `*`, `?`, `[a-z]`, `[!x]`, `|` ile seçenek).
 **Çok satırlı giriş:** terminalde yarım kalan komut (açık `if/for/while/case/{`, kapanmamış tırnak, sonda `|`, `&&`,
 `||` ya da `\`) `> ` istemiyle devam eder; Ctrl+C vazgeçer. Geçmişe tek satır hâli yazılır (yukarı ok / Ctrl+R ile

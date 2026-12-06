@@ -147,6 +147,86 @@ static void cmd_tree(int argc, char **argv) {
     printf("%d dizin, %d dosya\n", dirs, files);
 }
 
+// ---- read: standart girişten bir satır ---------------------------------------------
+// read [-r] [-p istem] [AD...]: satırı boşluklardan böler, son ada kalanı verir (ad yoksa REPLY).
+// Giriş klavyeyse satır düzenleyiciyle okunur; pipe ise bayt bayt (sonrasını çocuklara bırakmak için).
+// -r yoksa \\x -> x ve sondaki \\ satırı birleştirir. Çıkış: 0, EOF'ta (hiç veri yoksa) 1, Ctrl+C 130.
+int cmd_read(int argc, char **argv) {
+    bool raw = false;
+    const char *pr = NULL;
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        if (!strcmp(argv[i], "-r")) raw = true;
+        else if (!strcmp(argv[i], "-p") && i + 1 < argc) pr = argv[++i];
+        else { eprintf("Kullanım: read [-r] [-p istem] [AD...]\n"); return 2; }
+    }
+    char *names[MAX_ARGS];
+    int nn = 0;
+    for (; i < argc && nn < MAX_ARGS; i++) {
+        if (!var_char(argv[i][0], true)) { eprintf("read: geçersiz ad: %s\n", argv[i]); return 2; }
+        names[nn++] = argv[i];
+    }
+    char nbuf[MAX_ARGS][32];                     // adlar tokbuf'ta: okuma sırasında ezilmesin
+    for (int k = 0; k < nn; k++) { snprintf(nbuf[k], 32, "%s", names[k]); names[k] = nbuf[k]; }
+    if (!nn) { names[0] = "REPLY"; nn = 1; }
+
+    static char buf[4096];
+    size_t len = 0;
+    bool got = false, eof = false;
+    if (stdin_is_tty()) {
+        for (;;) {
+            if (pr) printf("%s", pr);
+            if (!read_line()) { aborted = true; return 130; }
+            got = true;
+            size_t l = line_len < sizeof buf - 1 - len ? line_len : sizeof buf - 1 - len;
+            memcpy(buf + len, line, l);
+            len += l;
+            if (raw || !len || buf[len - 1] != '\\') break;
+            len--;                               // \ + Enter: devam satırı
+            pr = "> ";
+        }
+    } else {
+        for (;;) {
+            char ch;
+            long r = read(-1, &ch, 1, false);
+            if (r <= 0) { eof = true; break; }
+            got = true;
+            if (ch == '\n') {
+                if (!raw && len && buf[len - 1] == '\\') { len--; continue; }
+                break;
+            }
+            if (ch != '\r' && len < sizeof buf - 1) buf[len++] = ch;
+        }
+    }
+    buf[len] = '\0';
+    // \x -> x
+    if (!raw) {
+        size_t w = 0;
+        for (size_t r = 0; r < len; r++) {
+            if (buf[r] == '\\' && r + 1 < len) r++;
+            buf[w++] = buf[r];
+        }
+        buf[w] = '\0';
+    }
+    // Böl: baştaki/sondaki boşluklar atılır; son ad satırın kalanını alır
+    char *p = buf;
+    for (int k = 0; k < nn; k++) {
+        while (*p == ' ' || *p == '\t') p++;
+        char *e = p;
+        if (k < nn - 1) while (*e && *e != ' ' && *e != '\t') e++;
+        else {
+            e = p + strlen(p);
+            while (e > p && (e[-1] == ' ' || e[-1] == '\t')) e--;
+        }
+        char save = *e;
+        *e = '\0';
+        var_assign(names[k], p, false);
+        *e = save;
+        p = *e ? e + (k < nn - 1) : e;
+    }
+    return got || !eof ? 0 : 1;
+}
+
 // ---- süreçler -------------------------------------------------------------------
 
 static void cmd_ps(void) {
@@ -353,6 +433,7 @@ const char *builtins[][2] = {
     { "if",      "if [ -d /ev ]; then ...; elif ...; else ...; fi" },
     { "for",     "for x in a b $L; do ...; done; while/until koşul; do ...; done; break, continue" },
     { "case",    "case $x in a|b) ...;; *.txt) ...;; *) ...;; esac (desen: * ? [a-z] [!x])" },
+    { "read",    "satır oku: read [-r] [-p istem] a b (son ada kalan); cat f | while read s; do ...; done" },
     { "ad()",    "fonksiyon: selam() { echo merhaba $1; }; selam dünya; return n, local AD=değer, unset -f ad" },
     { "test",    "[ -e/-f/-d yol ], [ -z/-n s ], [ a = b ], [ 5 -lt 7 ] (-eq -ne -le -gt -ge), ! ile değil" },
     { "$(..)",   "komut çıktısı: n=$(ls | say), for f in $(ls /ev); do ...; done" },
@@ -466,6 +547,7 @@ bool run_internal(int argc, char **argv) {
             else var_unset(argv[i]);
         }
     }
+    else if (!strcmp(c, "read")) last_status = cmd_read(argc, argv);
     else if (!strcmp(c, "return")) last_status = cmd_return(argc, argv);
     else if (!strcmp(c, "local")) last_status = cmd_local(argc, argv);
     else if (!strcmp(c, "export")) {        // ortama koy: başlatılan programlar görür (getenv)

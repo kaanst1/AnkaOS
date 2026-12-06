@@ -51,6 +51,7 @@
 #define SYS_SET_STDERR  42
 #define SYS_GETENV      43
 #define SYS_SETENV      44
+#define SYS_STDIN_TTY   45
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -191,6 +192,7 @@ int ayar_al(const char *ad, char *deger, size_t boyut);   // 0 başarılı
 int ayar_yaz(const char *ad, const char *deger);          // 0 başarılı, -1 böyle ayar yok, -2 geçersiz değer
 int ayar_bilgi(int i, struct anka_setting *out);          // i. ayar; -1: yok
 bool stdout_is_tty(void);                                  // false: çıktı pipe/dosyaya gidiyor
+bool stdin_is_tty(void);                                   // false: giriş pipe'tan geliyor
 int set_stdout(int h);                                    // -1: ekran; önceki değeri döner (geri yüklemek için)
 // Ortam değişkenleri (görev başına; başlatılan programlar kopyasını alır). getenv'in döndürdüğü
 // metin bir sonraki getenv çağrısına kadar geçerli.

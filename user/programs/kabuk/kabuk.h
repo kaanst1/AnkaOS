@@ -99,5 +99,6 @@ bool unset_func(const char *name);
 void list_funcs(void);                                       // set: tanımlı fonksiyonlar
 int cmd_return(int argc, char **argv);                       // çıkış kodu
 int cmd_local(int argc, char **argv);
+int cmd_read(int argc, char **argv);                         // komutlar.c
 
 #endif

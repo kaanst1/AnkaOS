@@ -35,8 +35,14 @@ int kvsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {
             else if (*fmt == '0') pad = '0';
             else break;
         }
-        int width = 0;
-        while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        int width = 0, prec = -1;              // prec: %.Ns / %.*s (en fazla N bayt)
+        if (*fmt == '*') { width = va_arg(ap, int); fmt++; if (width < 0) { left = true; width = -width; } }
+        else while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        if (*fmt == '.') {
+            fmt++;
+            if (*fmt == '*') { prec = va_arg(ap, int); fmt++; }
+            else { prec = 0; while (*fmt >= '0' && *fmt <= '9') prec = prec * 10 + (*fmt++ - '0'); }
+        }
 
         int lng = 0; // 0=int, 1=long, 2=long long, 3=size_t
         if (*fmt == 'l') { lng = 1; fmt++; if (*fmt == 'l') { lng = 2; fmt++; } }
@@ -78,7 +84,7 @@ int kvsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {
             const char *s = va_arg(ap, const char *);
             if (!s) s = "(null)";
             size_t len = 0;
-            while (s[len]) len++;
+            while ((prec < 0 || len < (size_t)prec) && s[len]) len++;
             emit_padded(&o, s, len, width, left, ' ');
             break;
         }

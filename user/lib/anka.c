@@ -48,6 +48,7 @@ int unsetenv(const char *name) { return (int)syscall3(SYS_SETENV, (long)name, 0,
 long env_list(char *buf, size_t size) { return syscall3(SYS_GETENV, 0, (long)buf, (long)size); }
 int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
+bool stdin_is_tty(void) { return syscall0(SYS_STDIN_TTY) != 0; }
 bool ses_var(void) { return syscall1(SYS_SOUND, 4) == 1; }
 int ses_ton(int f, int ms, int v, int w, int d) { return (int)syscall5(SYS_SOUND, 0, f, ms, (v & 0xFF) | (w & 0xFF) << 8, d); }
 int ses_pcm(const void *p, size_t n, int hz, int bits, int ch, int v) {

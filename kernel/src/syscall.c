@@ -788,6 +788,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_WIN_DRAW:   r = sys_win_draw(f->rdi, f->rsi, f->rdx, f->r10); break;
     case SYS_WIN_EVENT:  r = sys_win_event(f->rdi, f->rsi, f->rdx); break;
     case SYS_STDOUT_TTY: r = task_current()->stdout_h < 0; break;
+    case SYS_STDIN_TTY:  r = task_current()->stdin_h < 0; break;
     case SYS_SOUND:      r = sys_sound(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     case SYS_SET_STDERR: r = sys_set_stderr((int64_t)f->rdi); break;
     case SYS_GETENV:     r = sys_getenv(f->rdi, f->rsi, f->rdx); break;

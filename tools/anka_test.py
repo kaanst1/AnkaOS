@@ -661,6 +661,25 @@ def fonksiyon(t):
            and "echo bir iki | say" in hist and "echo uzun satır" in hist and "echo 'a" not in hist,
            f"çok satırlı girişin geçmişi:\n{hist}")
     expect(out("\x12for i in") == "s1\ns2", "geçmişten (Ctrl+R) tek satır hâli çalışır")
+    # read ve a | while read ...
+    vm.run("echo 'bir iki üç' > /tmp/r.txt; echo dört >> /tmp/r.txt")
+    expect(out("cat /tmp/r.txt | while read a b; do echo [$a][$b]; done") == "[bir][iki üç]\n[dört][]", "while read a b")
+    expect(out("n=0; cat /tmp/r.txt | while read s; do n=$((n+1)); echo $n:$s; done") == "1:bir iki üç\n2:dört",
+           "döngü alt kabukta dıştaki değişkeni görür")
+    expect(out("cat /tmp/r.txt | while read s; do echo x$s; done | say").startswith("2 satır"), "done | program")
+    expect(out("echo a | { read x; read y; echo $x $?; }") == "a 1", "EOF'ta read 1 döner")
+    expect(out("satirlar() { cat $1 | while read l; do echo -$l; done; }; satirlar /tmp/r.txt") == "-bir iki üç\n-dört",
+           "fonksiyon içinde boru + while read")
+    expect(multi("cat /tmp/r.txt | while read s", "do", "  echo +$s", "done") == "+bir iki üç\n+dört", "çok satırlı while read")
+    vm.run("echo 'x\\y' > /tmp/b.txt")
+    expect(out("cat /tmp/b.txt | while read -r s; do echo $s; done; cat /tmp/b.txt | while read s; do echo $s; done")
+           == "x\\y\nxy", "read -r ve ters bölü")
+    start = len(vm.text())
+    vm.send("read -p 'Adın: ' ad soyad\r")
+    vm.wait_for("Adın: ", 10, start)
+    vm.send("Ada  Deniz Kaya\r")
+    vm.wait_for(PROMPT_RE, 10, start)
+    expect(out("echo [$ad][$soyad]") == "[Ada][Deniz Kaya]", "klavyeden read -p")
     start = len(vm.text())
     vm.send("if true\r")
     vm.wait_for(re.compile(r"\n> $"), 10, start)

@@ -302,8 +302,11 @@ static void st_free(struct stmts *st) {
 enum { FLOW_NEXT, FLOW_EXIT, FLOW_BREAK, FLOW_CONT };
 static int loop_depth;
 
+static long pipe_block(const char *s);
+
 static bool opens_block(const char *s) {
     bool brace;
+    if (pipe_block(s) >= 0) return true;                       // a | while ...
     return is_kw(s, "if") || is_kw(s, "for") || is_kw(s, "while") || is_kw(s, "until") || is_kw(s, "case")
         || is_kw(s, "{") || (func_header(s, NULL, 64, &brace) >= 0 && brace);
 }
@@ -514,6 +517,25 @@ bool func_script(int argc, char **argv, char *path, size_t psz) {
     return r >= 0;
 }
 
+// "a | while ..." gibi: tırnak dışındaki son '|' sonrasında blok açan bir anahtar kelime varsa, '|'
+// dahil önceki kısmın uzunluğu (blok metni s + dönüş değerinde başlar); yoksa -1
+static long pipe_block(const char *s) {
+    char q = 0;
+    for (const char *p = s; *p; p++) {
+        if (q) { if (*p == q) q = 0; else if (q == '"' && *p == '\\' && p[1]) p++; continue; }
+        if (*p == '\'' || *p == '"') { q = *p; continue; }
+        if (*p == '\\' && p[1]) { p++; continue; }
+        if (*p == '$' && p[1] == '(') { size_t e = subst_end(p); if (e) { p += e; continue; } }
+        if (*p == '|' && p[1] != '|' && (p == s || p[-1] != '|')) {
+            const char *r = p + 1;
+            while (*r == ' ' || *r == '\t') r++;
+            if (is_kw(r, "while") || is_kw(r, "until") || is_kw(r, "for") || is_kw(r, "if") || is_kw(r, "case") || is_kw(r, "{"))
+                return r - s;
+        }
+    }
+    return -1;
+}
+
 // ---- case: kabuk desenleri (* ? [a-z] [!x]) -----------------------------------------
 static const char *utf8_skip(const char *s) {
     s++;
@@ -608,6 +630,50 @@ static int exec_block(char **v, int from, int to) {
             int e = find_kw(v, b, to, "}", NULL);
             if (e < 0) return syntax("fonksiyon için '}' eksik");
             last_status = define_func(fname, v + b, e - b) ? 0 : 1;
+            i = e + 1;
+            continue;
+        }
+        // a | while ...; done [| b > dosya]: sağdaki blok isimsiz fonksiyon olur ve boru hattının bir
+        // aşaması olarak (alt kabukta, girişi borudan) çalışır
+        long bp = pipe_block(s);
+        if (bp >= 0) {
+            const char *rest = s + bp;
+            int depth = 1, e = -1;
+            for (int k = i + 1; k < to && e < 0; k++) {
+                if (opens_block(v[k])) depth++;
+                else if (closes_block(v[k]) && --depth == 0) e = k;
+            }
+            if (e < 0) return syntax("boru hattındaki blok kapanmamış");
+            int nb = e - i + 2;
+            char **body = malloc((size_t)nb * sizeof *body);
+            char *head = malloc(strlen(rest) + 1), *close = malloc(strlen(v[e]) + 1);
+            if (!body || !head || !close) { free(body); free(head); free(close); return FLOW_EXIT; }
+            strcpy(head, rest);
+            int m = 0;
+            if (head[0] == '{' && head[1]) { head[1] = '\0'; body[m++] = head; body[m++] = (char *)after_kw(rest); }
+            else body[m++] = head;
+            for (int k = i + 1; k < e; k++) body[m++] = v[k];
+            strcpy(close, v[e]);
+            char *sp = close;
+            while (*sp && *sp != ' ' && *sp != '\t') sp++;
+            *sp = '\0';
+            body[m++] = close;                          // "done | say" -> "done" (kalanı çağrıya)
+            static int pipe_serial;
+            char gname[32];
+            snprintf(gname, sizeof gname, "_grupb%d", ++pipe_serial);
+            const char *trail = after_kw(v[e]);
+            size_t cl = (size_t)bp + strlen(gname) + strlen(trail) + 4;
+            char *call = malloc(cl);
+            int r = FLOW_NEXT;
+            if (call && define_func(gname, body, m)) {
+                memcpy(call, s, (size_t)bp);                     // "a | " + "_grupbN" + " | b" (%.*s yok)
+                snprintf(call + bp, cl - (size_t)bp, " %s %s", gname, trail);
+                r = run_simple(call);
+                unset_func(gname);
+            }
+            pipe_serial--;
+            free(call); free(body); free(head); free(close);
+            if (r) return r;
             i = e + 1;
             continue;
         }
