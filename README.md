@@ -49,7 +49,9 @@ ikisi birlikte `komut > dosya 2>&1` (ya da `komut 2>&1 | bul hata`), arka plan `
 için tırnak: `cat "/ev/a (2)/not.txt"`, `'tek tırnak içi olduğu gibi'`, çift tırnakta `\"` kaçışı, tırnak dışında
 `\ ` (ters bölü + karakter). Tırnaklı işaretler metindir: `echo "a > b"`. **Tab** komut ve dosya adını tamamlar
 (birden çok seçenek varsa ortak kısmı ekler, sonra listeler; boşluklu adları kendisi kaçışlar). Satırda ←/→, Home/End
-(Ctrl+A/E), Delete, Ctrl+U/Ctrl+K ile düzenleme; ↑/↓ geçmiş.
+(Ctrl+A/E), Delete, Ctrl+U/Ctrl+K ile düzenleme; ↑/↓ geçmiş. Geçmiş `/ev/.kabuk_gecmis`'te kalır
+(son 200 komut; boşlukla başlayan komut kaydedilmez, `history -c` siler); **Ctrl+R** geçmişte arar (yazdıkça
+daralır, tekrar Ctrl+R daha eskisi, Enter çalıştırır, ok tuşları düzenlemek için satıra koyar).
 **Değişkenler ve zincirler:** `A=elma; echo $A ${A}lar`, `$?` son çıkış kodu, `~` ev dizini, `set`/`unset`;
 `a ; b`, `a && b` (a başarılıysa), `a || b` (a başarısızsa). `/ev/.kabukrc` açılışta satır satır çalışır.
 **Ortam:** `export AD=değer` programlara geçer (`getenv`; kernel'de görev başına, çocuklar kopyalar), `A=1 program`
@@ -299,6 +301,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Kabukta değişkenler (`$A`, `$?`, `~`), `;` `&&` `||` zincirleri, `/ev/.kabukrc`
 - [x] Kabukta satır düzenleme (←/→, Home/End, Delete, Ctrl+U/K; terminalde `ESC [ n D/C` imleç hareketi)
 - [x] Kabukta Tab tamamlama (komutlar, dosya yolları, tırnak içinde de)
+- [x] Kalıcı kabuk geçmişi + Ctrl+R ile arama
 - [x] Kabukta tırnak/kaçış ve `2>`, `2>>`, `2>&1` (kernel'de görev başına stderr, çocuklar devralır)
 - [x] Standart hata (`eprintf`, borulara karışmaz); kilitsiz hızlı sistem çağrıları
 - [x] Realtek ağ kartları: RTL8139 (QEMU'da test edildi), RTL8111/8168/8169 (gerçek kartta denenmedi)

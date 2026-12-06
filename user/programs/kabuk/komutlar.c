@@ -355,7 +355,7 @@ const char *builtins[][2] = {
     { "$((..))", "aritmetik: i=$((i + 1)), $(( (2+3)*4 % 7 )), karşılaştırma 1/0" },
     { "Betik",   "kabuk dosya.sh a b ($0 $1 $# $@, shift, exit n) ya da doğrudan: /ev/b.sh; kabuk -c 'komut'" },
     { "source",  "dosyayı bu kabukta çalıştır: source dosya (ya da . dosya)" },
-    { "history", "komut geçmişi" },
+    { "history", "komut geçmişi (Ctrl+R ile ara; history -c siler)" },
     { "exit",    "kabuktan çık (kernel yeniden başlatır)" },
 };
 const size_t num_builtins = sizeof builtins / sizeof builtins[0];
@@ -507,7 +507,10 @@ bool run_internal(int argc, char **argv) {
     }
     else if (!strcmp(c, "jobs")) cmd_jobs();
     else if (!strcmp(c, "wait")) cmd_wait(argc, argv);
-    else if (!strcmp(c, "history")) for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
+    else if (!strcmp(c, "history")) {
+        if (argc > 1 && (!strcmp(argv[1], "-c") || !strcmp(argv[1], "temizle"))) clear_history();
+        else for (int i = 0; i < hist_count; i++) printf("%3d  %s\n", i + 1, history[i]);
+    }
     else {
         long r = kcmd(argv, argc);
         if (r == E_KOMUT_YOK) return false;

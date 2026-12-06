@@ -243,6 +243,7 @@ int memcmp(const void *a, const void *b, size_t n);
 int strncmp(const char *a, const char *b, size_t n);
 char *strcpy(char *d, const char *s);
 char *strchr(const char *s, int c);
+char *strstr(const char *s, const char *needle);
 char *strrchr(const char *s, int c);
 size_t utf8_len(const char *s);           // karakter (bayt değil) sayısı
 int utf8_encode(uint32_t cp, char *out);  // 1-3 bayt yazar

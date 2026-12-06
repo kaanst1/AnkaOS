@@ -1,1 +1,1 @@
-AnkaOS 0.39
+AnkaOS 0.40

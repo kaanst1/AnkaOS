@@ -755,17 +755,36 @@ def dayaniklilik(t):
 
 @test
 def kalicilik(t):
-    """Kalıcılık (AHCI/SATA): yazılan dosya elektrik kesintisinden (sync sonrası) sonra yerinde."""
+    """Kalıcılık (AHCI/SATA): dosya ve kabuk geçmişi elektrik kesintisinden (sync sonrası) sonra yerinde; Ctrl+R."""
     disk = blank_disk(t.path("disk.img"), 64)
     vm = t.vm(ahci=disk)
     vm.boot()
     vm.run("mkdir /ev/test")
     vm.run("echo kalıcı veri 12345 > /ev/test/k.txt")
+    vm.run("echo birinci")
+    vm.run("echo ikinci")
+    vm.run(" echo gizli")                # boşlukla başlayan komut geçmişe yazılmaz
+
+    def keys(k):                         # tuşları yolla, istemi bekle, aradaki çıktıyı döndür
+        s = len(vm.text())
+        vm.send(k)
+        vm.wait_for(PROMPT_RE, 20, s + 1)
+        return vm.text()[s:]
+    # Ctrl+R: yazdıkça arar, tekrar Ctrl+R daha eskisini bulur, Enter çalıştırır
+    expect("\nbirinci\n" in keys("\x12ech\x12\r"), "Ctrl+R iki kez: echo birinci")
+    # Sağ ok eşleşmeyi düzenlemek için satıra koyar
+    expect("\nikinci ek\n" in keys("\x12iki\x1b[C ek\r"), "Ctrl+R + düzenleme")
     vm.run("sync")
     vm.stop(clean=False)                 # elektrik kesintisi
     vm = t.vm(ahci=disk, name="vm2")
     vm.boot()
     expect_in("kalıcı veri 12345", vm.run("cat /ev/test/k.txt"))
+    h = vm.run("history")
+    expect("echo ikinci ek" in h and "echo birinci" in h and "gizli" not in h, f"geçmiş korunmadı:\n{h}")
+    # yukarı ok: history, cat, sync, sonra önceki açılışın "echo ikinci ek" komutu
+    expect("\nikinci ek\n" in keys("\x1b[A" * 4 + "\r"), "yukarı ok önceki açılışın komutu")
+    vm.run("history -c")
+    expect("birinci" not in vm.run("history") and "birinci" not in vm.run("cat /ev/.kabuk_gecmis 2>&1"), "history -c")
 
 
 def _nvme(t, bs):

@@ -83,6 +83,72 @@ static void delete_range(size_t from, size_t to) {
 
 static void complete(void);         // Tab tamamlama (aşağıda)
 
+// ---- Ctrl+R: geçmişte geriye doğru arama ------------------------------------------
+// Ekranda "(geçmişte ara) 'sorgu': eşleşme" gösterilir; yazdıkça daralır, Ctrl+R daha eskisini bulur.
+// Enter: eşleşmeyi çalıştır. Esc / oklar / Ctrl+A,E,B,F: eşleşmeyi düzenlemek için satıra koy.
+// Ctrl+C: vazgeç. Dönüş: 1 çalıştır, 0 düzenlemeye dön, -1 iptal.
+static size_t search_shown;             // ekrana yazılmış karakter (silmek için)
+
+static void search_draw(const char *q, int idx, bool failed) {
+    for (size_t i = 0; i < search_shown; i++) write("\b", 1);
+    char b[LINE_MAX + 96];
+    int n = snprintf(b, sizeof b, "(geçmişte ara%s) '%s': %s", failed ? ", yok" : "", q, idx >= 0 ? history[idx] : "");
+    if (n > (int)sizeof b - 1) n = (int)sizeof b - 1;
+    write(b, (size_t)n);
+    search_shown = utf8_len(b);
+}
+
+static int find_hist(const char *q, int before) {
+    if (!*q) return -1;
+    for (int i = before - 1; i >= 0; i--) if (strstr(history[i], q)) return i;
+    return -1;
+}
+
+static int reverse_search(void) {
+    char q[64] = "";
+    size_t ql = 0;
+    int idx = -1;
+    bool failed = false;
+    erase_line();
+    search_shown = 0;
+    search_draw(q, idx, failed);
+    for (;;) {
+        uint32_t k = read_key();
+        if (k == 18) {                              // Ctrl+R: daha eski eşleşme
+            int j = find_hist(q, idx >= 0 ? idx : hist_count);
+            if (j >= 0) idx = j;
+            failed = j < 0 && *q;
+        } else if (k == '\b') {
+            if (ql) {
+                do ql--; while (ql > 0 && ((unsigned char)q[ql] & 0xC0) == 0x80);
+                q[ql] = 0;
+                idx = find_hist(q, hist_count);
+                failed = idx < 0 && *q;
+            }
+        } else if (k >= 32 && k < 0xE000 && k != 127) {
+            char enc[4];
+            int n = utf8_encode(k, enc);
+            if (ql + (size_t)n < sizeof q) {
+                memcpy(q + ql, enc, (size_t)n);
+                ql += (size_t)n;
+                q[ql] = 0;
+                // Mevcut eşleşme hâlâ uyuyorsa yerinde kal (bash gibi), yoksa baştan ara
+                if (!(idx >= 0 && strstr(history[idx], q))) idx = find_hist(q, hist_count);
+                failed = idx < 0;
+            }
+        } else {
+            for (size_t i = 0; i < search_shown; i++) write("\b", 1);
+            search_shown = 0;
+            if (k == 3) { ctrl_c_pressed(); printf("^C\n"); line_len = line_pos = 0; line[0] = 0; return -1; }
+            line_len = line_pos = 0;
+            line[0] = 0;
+            set_line(idx >= 0 ? history[idx] : "");
+            return k == '\n' ? 1 : 0;
+        }
+        search_draw(q, idx, failed);
+    }
+}
+
 // false: Ctrl+C ile iptal
 bool read_line(void) {
     line_len = line_pos = 0;
@@ -130,6 +196,11 @@ bool read_line(void) {
             prompt();
             write(line, line_len);
             cursor_back(utf8_len(line + line_pos));
+        } else if (k == 18) {                       // Ctrl+R
+            int r = reverse_search();
+            if (r < 0) return false;
+            if (r > 0) { write("\n", 1); return true; }
+            hpos = hist_count;
         } else if (k == TUS_YUKARI) {
             if (hpos > 0) set_line(history[--hpos]);
         } else if (k == TUS_ASAGI) {
@@ -143,18 +214,79 @@ bool read_line(void) {
     }
 }
 
-void add_history(void) {
-    if (line_len == 0) return;
-    if (hist_count > 0 && !strcmp(history[hist_count - 1], line)) return;
+// Bellekteki geçmişe ekler (dosyaya yazmaz)
+static void push_history(const char *s, size_t n) {
+    if (hist_count > 0 && strlen(history[hist_count - 1]) == n && !memcmp(history[hist_count - 1], s, n)) return;
     if (hist_count == HIST_MAX) {
         free(history[0]);
         for (int i = 1; i < HIST_MAX; i++) history[i - 1] = history[i];
         hist_count--;
     }
-    char *copy = malloc(line_len + 1);
+    char *copy = malloc(n + 1);
     if (!copy) return;
-    memcpy(copy, line, line_len + 1);
+    memcpy(copy, s, n);
+    copy[n] = 0;
     history[hist_count++] = copy;
+}
+
+// Kalıcı geçmiş: her komut dosyanın sonuna eklenir; dosya HIST_MAX'ın iki katını geçince
+// bellektekiyle (son HIST_MAX) yeniden yazılır. Boşlukla başlayan komutlar kaydedilmez.
+static int file_lines;
+
+static void rewrite_history(void) {
+    size_t total = 0;
+    for (int i = 0; i < hist_count; i++) total += strlen(history[i]) + 1;
+    char *b = malloc(total + 1);
+    if (!b) return;
+    size_t w = 0;
+    for (int i = 0; i < hist_count; i++) {
+        size_t n = strlen(history[i]);
+        memcpy(b + w, history[i], n);
+        w += n;
+        b[w++] = '\n';
+    }
+    file_write(HIST_FILE, b, w, false);
+    free(b);
+    file_lines = hist_count;
+}
+
+void load_history(void) {
+    struct anka_stat st;
+    if (stat(HIST_FILE, &st) < 0 || st.size == 0 || st.size > 1 << 20) return;
+    char *b = malloc(st.size + 1);
+    if (!b) return;
+    long n = file_read(HIST_FILE, b, st.size);
+    if (n > 0) {
+        b[n] = 0;
+        for (char *l = b; *l; ) {
+            char *e = strchr(l, '\n');
+            size_t len = e ? (size_t)(e - l) : strlen(l);
+            if (len && len <= LINE_MAX) { push_history(l, len); file_lines++; }
+            l += len + (e ? 1 : 0);
+        }
+    }
+    free(b);
+}
+
+void clear_history(void) {
+    for (int i = 0; i < hist_count; i++) free(history[i]);
+    hist_count = 0;
+    unlink(HIST_FILE, false);
+    file_lines = 0;
+}
+
+void add_history(void) {
+    if (line_len == 0 || line[0] == ' ') return;
+    int before = hist_count;
+    char *last = hist_count ? history[hist_count - 1] : NULL;
+    push_history(line, line_len);
+    if (hist_count == before && hist_count && history[hist_count - 1] == last) return;   // aynısı: eklenmedi
+    if (!interactive) return;
+    if (++file_lines > 2 * HIST_MAX) { rewrite_history(); return; }
+    char buf[LINE_MAX + 2];
+    memcpy(buf, line, line_len);
+    buf[line_len] = '\n';
+    file_write(HIST_FILE, buf, line_len + 1, true);
 }
 
 // ---- Tab tamamlama ----------------------------------------------------------------

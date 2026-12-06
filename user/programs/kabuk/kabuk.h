@@ -10,7 +10,8 @@
 #include "anka.h"
 
 #define LINE_MAX  600       // bayt (UTF-8)
-#define HIST_MAX  32
+#define HIST_MAX  200
+#define HIST_FILE "/ev/.kabuk_gecmis"   // etkileşimli kabuğun kalıcı geçmişi
 #define MAX_ARGS  16
 #define MAX_JOBS  8
 #define MAX_VARS  48
@@ -45,6 +46,8 @@ void error(const char *cmd, const char *what, long err);    // "komut: ne: hata"
 void prompt(void);
 bool read_line(void);                   // false: Ctrl+C
 void add_history(void);
+void load_history(void);                // HIST_FILE'dan (etkileşimli kabuk açılırken)
+void clear_history(void);               // history -c
 
 // ---- ayristir.c ----
 // İşleçler sabit işaretçilerdir (tırnaklı ">" metindir): argv[i] == op_out

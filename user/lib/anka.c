@@ -125,6 +125,11 @@ int strncmp(const char *a, const char *b, size_t n) {
     return 0;
 }
 char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++)) {} return r; }
+char *strstr(const char *s, const char *needle) {
+    size_t n = strlen(needle);
+    for (; *s; s++) if (!strncmp(s, needle, n)) return (char *)s;
+    return n ? NULL : (char *)s;
+}
 char *strchr(const char *s, int c) {
     for (; *s; s++) if (*s == (char)c) return (char *)s;
     return c == 0 ? (char *)s : NULL;
