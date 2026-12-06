@@ -3,7 +3,7 @@
 //   satir.c     satır düzenleme, geçmiş, Tab tamamlama
 //   ayristir.c  kelimelere bölme, tırnaklar, değişkenler, $(( )), $( )
 //   komutlar.c  kabuk komutları (ls, cd, cat, test...), program başlatma, yardım
-//   boru.c      boru hatları ve yönlendirmeler (| > >> 2> 2>&1)
+//   boru.c      boru hatları ve yönlendirmeler (| < > >> 2> 2>&1)
 //   betik.c     ; && ||, if/for/while/case, fonksiyonlar, betik dosyaları, source
 #ifndef KABUK_H
 #define KABUK_H
@@ -52,7 +52,7 @@ void clear_history(void);               // history -c
 
 // ---- ayristir.c ----
 // İşleçler sabit işaretçilerdir (tırnaklı ">" metindir): argv[i] == op_out
-extern char op_pipe[], op_out[], op_app[], op_bg[], op_err[], op_err_app[], op_err_out[];
+extern char op_pipe[], op_in[], op_out[], op_app[], op_bg[], op_err[], op_err_app[], op_err_out[];
 extern char tokbuf[4096];
 extern const char *tok_error;
 

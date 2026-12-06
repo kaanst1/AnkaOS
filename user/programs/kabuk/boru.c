@@ -3,7 +3,8 @@
 
 // ---- boru hatları: a | b | c > dosya ---------------------------------------------
 // İlk aşama kabuk/çekirdek komutu, fonksiyon ya da program olabilir; sonrakiler program ya da fonksiyon.
-// "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır.
+// "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır; "< dosya" ise başına
+// 'oku dosya' (ilk aşamanın girişi ona bağlı boru olur; kabuk komutu/fonksiyonsa set_stdin ile).
 
 #define MAX_STAGES 6
 
@@ -15,7 +16,8 @@ void run_pipeline(char **tok, int ntok) {
     char *yaz_argv[4] = { "yaz", NULL, NULL, NULL };
 
     // Standart hata yönlendirmeleri (hattın herhangi bir yerinde, tüm hatta uygulanır)
-    const char *err_file = NULL;
+    const char *err_file = NULL, *in_file = NULL;
+    bool seen_pipe = false;
     bool err_app = false, err_to_out = false, bg = false;
     int m = 0;
     for (int i = 0; i < ntok; i++) {
@@ -26,6 +28,13 @@ void run_pipeline(char **tok, int ntok) {
             i++;
             continue;
         }
+        if (tok[i] == op_in) {
+            if (i + 1 >= ntok || is_op(tok[i + 1])) { eprintf("Kullanım: komut < dosya\n"); return; }
+            if (seen_pipe) { eprintf("kabuk: < sadece boru hattının ilk komutunda kullanılabilir\n"); return; }
+            in_file = tok[++i];
+            continue;
+        }
+        if (tok[i] == op_pipe) seen_pipe = true;
         if (tok[i] == op_err_out) { err_to_out = true; continue; }
         if (tok[i] == op_bg) {
             if (i != ntok - 1) { eprintf("kabuk: & komutun sonunda olmalı\n"); return; }
@@ -78,9 +87,26 @@ void run_pipeline(char **tok, int ntok) {
         }
     }
 
+    // < dosya: 'oku dosya' sürecinden gelen boru (dosya yoksa hiçbir aşama başlamaz, sh gibi)
+    int in_fd = -1;
+    long in_pid = -1;
+    if (in_file) {
+        struct anka_stat st;
+        char op[300];
+        int ip[2];
+        if (stat(in_file, &st) < 0) { error("kabuk", in_file, E_YOK); return; }
+        if (st.type == 1) { color(RENK_KIRMIZI); eprintf("kabuk: %s: bir dizin\n", in_file); color(RENK_NORMAL); last_status = 1; return; }
+        if (!program_path("oku", op, sizeof op) || pipe(ip) < 0) { eprintf("kabuk: < için boru kurulamadı\n"); return; }
+        char *oa[3] = { "oku", (char *)in_file, NULL };
+        in_pid = spawn_io(op, oa, 2, -1, ip[1]);
+        close(ip[1]);
+        if (in_pid < 0) { close(ip[0]); error("oku", in_file, in_pid); return; }
+        in_fd = ip[0];
+    }
+
     int pipes[MAX_STAGES][2];
     for (int i = 0; i < n - 1; i++) {
-        if (pipe(pipes[i]) < 0) { printf("pipe oluşturulamadı\n"); return; }
+        if (pipe(pipes[i]) < 0) { printf("pipe oluşturulamadı\n"); if (in_fd >= 0) { close(in_fd); wait_pid(in_pid, true); } return; }
     }
     // 2> dosya: hata çıktısını bir 'yaz' sürecine boru ile ver; aşamalar kabuğun stderr'ini devralır
     int ep[2] = { -1, -1 };
@@ -89,10 +115,10 @@ void run_pipeline(char **tok, int ntok) {
     if (err_file) {
         char yp[300];
         char *ea[4] = { "yaz", (char *)err_file, err_app ? "-a" : NULL, NULL };
-        if (!program_path("yaz", yp, sizeof yp) || pipe(ep) < 0) { eprintf("kabuk: 2> için boru kurulamadı\n"); return; }
+        if (!program_path("yaz", yp, sizeof yp) || pipe(ep) < 0) { eprintf("kabuk: 2> için boru kurulamadı\n"); goto fail_in; }
         err_pid = spawn_io(yp, ea, err_app ? 3 : 2, ep[0], -1);
         close(ep[0]);
-        if (err_pid < 0) { close(ep[1]); error("yaz", err_file, err_pid); return; }
+        if (err_pid < 0) { close(ep[1]); error("yaz", err_file, err_pid); goto fail_in; }
         prev_err = set_stderr(ep[1]);
     } else if (err_to_out) {
         prev_err = set_stderr(-2);
@@ -102,7 +128,7 @@ void run_pipeline(char **tok, int ntok) {
     int codes[MAX_STAGES + 1] = { 0 };
     int alive = 0;
     for (int i = internal0 ? 1 : 0; i < n; i++) {
-        int in = i > 0 ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1;
+        int in = i > 0 ? pipes[i - 1][0] : in_fd, out = i < n - 1 ? pipes[i][1] : -1;
         // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
         char *args[MAX_ARGS + 2];
         const char *xpath;
@@ -132,6 +158,7 @@ void run_pipeline(char **tok, int ntok) {
         close(pipes[i][0]);
         if (!(internal0 && i == 0)) close(pipes[i][1]);
     }
+    if (in_fd >= 0 && !internal0) { close(in_fd); in_fd = -1; }
     // İlk aşama bu kabukta çalışınca tokbuf ezilebilir: sonra gereken adları önceden al
     char first_name[32], last_name[32];
     snprintf(first_name, sizeof first_name, "%s", stage_argv[0][0]);
@@ -139,6 +166,7 @@ void run_pipeline(char **tok, int ntok) {
     if (internal0) {
         int out = n > 1 ? pipes[0][1] : -1;
         int prev_out = out >= 0 ? set_stdout(out) : -100;
+        int prev_in = in_fd >= 0 ? set_stdin(in_fd) : -100;
         if (func[0]) call_func(stage_argc[0], stage_argv[0]);
         else if (!run_internal(stage_argc[0], stage_argv[0])) {
             last_status = 127;
@@ -146,6 +174,8 @@ void run_pipeline(char **tok, int ntok) {
         }
         codes[0] = last_status;
         if (prev_out != -100) set_stdout(prev_out);
+        if (prev_in != -100) set_stdin(prev_in);
+        if (in_fd >= 0) { close(in_fd); in_fd = -1; }   // okunmayan kısım: 'oku' boru kırıldı görüp çıkar
         if (out >= 0) close(out);     // yazan uç kapandı: sonraki aşama EOF görür
     }
     if (prev_err != -100) set_stderr(prev_err);
@@ -159,7 +189,8 @@ void run_pipeline(char **tok, int ntok) {
         int nrest = 0;
         for (int i = internal0 ? 1 : 0; i < n - 1; i++) if (pids[i] > 0 && nrest < JOB_PIDS) rest[nrest++] = pids[i];
         if (err_pid > 0 && err_pid != main_pid && nrest < JOB_PIDS) rest[nrest++] = err_pid;
-        if (main_pid <= 0) { last_status = internal0 ? last_status : 126; return; }
+        if (in_pid > 0 && nrest < JOB_PIDS) rest[nrest++] = in_pid;
+        if (main_pid <= 0) { if (in_pid > 0) wait_pid(in_pid, true); last_status = internal0 ? last_status : 126; return; }
         char name[32];
         snprintf(name, sizeof name, "%s%s", first_name, n > 1 ? " | ..." : "");
         last_bg_pid = main_pid;
@@ -177,6 +208,7 @@ void run_pipeline(char **tok, int ntok) {
         if (!interrupted && ctrl_c_pressed()) {
             interrupted = true;
             for (int i = 0; i < n; i++) if (!done[i] && !(internal0 && i == 0) && pids[i] > 0) kill(pids[i]);
+            if (in_pid > 0) kill(in_pid);
         }
         for (int i = internal0 ? 1 : 0; i < n; i++) {
             if (done[i] || pids[i] < 0) continue;
@@ -189,6 +221,7 @@ void run_pipeline(char **tok, int ntok) {
         if (alive) sleep_ms(5);
     }
     if (err_pid > 0) wait_pid(err_pid, true);    // hata dosyası tamamen yazılsın
+    if (in_pid > 0) wait_pid(in_pid, true);      // okuyanlar bitti: boru kırıldı ya da hepsi yazıldı
     if (interrupted) { while (key_ready()) read_key(); printf("^C\n"); }
     int last = codes[n - 1];
     last_status = interrupted ? 130 : last;
@@ -196,5 +229,10 @@ void run_pipeline(char **tok, int ntok) {
     if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
         color(RENK_SOLUK); eprintf("[%s çıkış kodu %d]\n", last_name, last); color(RENK_NORMAL);
     }
+    return;
+
+fail_in:                              // aşamalar başlamadan vazgeçildi: kurulan borular ve 'oku'
+    for (int i = 0; i < n - 1; i++) { close(pipes[i][0]); close(pipes[i][1]); }
+    if (in_fd >= 0) { close(in_fd); wait_pid(in_pid, true); }
 }
 

@@ -4,8 +4,8 @@
 // Komut satırını parçalar. Kurallar (sh'ye benzer):
 //   boşluk ayırır; 'tek tırnak' içi olduğu gibi; "çift tırnak" içinde \" ve \\ kaçışları;
 //   tırnak dışında \x tek karakteri korur; tırnaklar kelimenin ortasında da olabilir (a"b c"d -> ab cd).
-// Tırnak dışındaki | > >> 2> 2>> 2>&1 ve en sondaki & işleç olur (sabit işaretçiler: tırnaklı ">" metindir).
-char op_pipe[] = "|", op_out[] = ">", op_app[] = ">>", op_bg[] = "&";
+// Tırnak dışındaki | < > >> 2> 2>> 2>&1 ve en sondaki & işleç olur (sabit işaretçiler: tırnaklı ">" metindir).
+char op_pipe[] = "|", op_in[] = "<", op_out[] = ">", op_app[] = ">>", op_bg[] = "&";
 char op_err[] = "2>", op_err_app[] = "2>>", op_err_out[] = "2>&1";
 char tokbuf[4096];
 const char *tok_error;
@@ -207,11 +207,11 @@ static size_t expand_var(const char *s, size_t *w) {
 }
 
 bool is_op(const char *t) {
-    return t == op_pipe || t == op_out || t == op_app || t == op_bg || t == op_err || t == op_err_app || t == op_err_out;
+    return t == op_pipe || t == op_in || t == op_out || t == op_app || t == op_bg || t == op_err || t == op_err_app || t == op_err_out;
 }
 
 bool word_end(const char *s) {
-    return !*s || *s == ' ' || *s == '\t' || *s == '|' || *s == '>' || *s == ';' ||
+    return !*s || *s == ' ' || *s == '\t' || *s == '|' || *s == '<' || *s == '>' || *s == ';' ||
            (*s == '&' && (s[1] == ' ' || !s[1] || s[1] == '&'));
 }
 
@@ -298,6 +298,10 @@ int tokenize(const char *s, char **argv) {
         if (!*s) break;
         if (argc >= MAX_ARGS * 4) { tok_error = "çok fazla kelime"; return -1; }
         if (*s == '|') { argv[argc++] = op_pipe; s++; continue; }
+        if (*s == '<') {
+            if (s[1] == '<') { tok_error = "<< (burada belge) desteklenmiyor"; return -1; }
+            argv[argc++] = op_in; s++; continue;
+        }
         if (*s == '>') { bool app = s[1] == '>'; argv[argc++] = app ? op_app : op_out; s += app ? 2 : 1; continue; }
         if (s[0] == '2' && s[1] == '>') {
             if (s[2] == '&' && s[3] == '1') { argv[argc++] = op_err_out; s += 4; }

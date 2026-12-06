@@ -109,13 +109,16 @@ static bool run_line(const char *text) {
 // ayrıştırılır, böylece değişkenler güncel olur.
 struct stmts { char **v; int n, cap; bool want_pat; };   // want_pat: sıradaki ifade 'desen) ...' (case)
 
+// Anahtar kelimeden sonra boşluk ya da yönlendirme gelebilir: "done<f", "fi>f", "done|say"
+static bool kw_end(char c) { return c == '\0' || c == ' ' || c == '\t' || c == '<' || c == '>' || c == '|'; }
+
 static bool is_kw(const char *s, const char *kw) {
     size_t l = strlen(kw);
-    return !strncmp(s, kw, l) && (s[l] == '\0' || s[l] == ' ' || s[l] == '\t');
+    return !strncmp(s, kw, l) && kw_end(s[l]);
 }
 
 static const char *after_kw(const char *s) {
-    while (*s && *s != ' ' && *s != '\t') s++;
+    while (!kw_end(*s)) s++;
     while (*s == ' ' || *s == '\t') s++;
     return s;
 }
@@ -655,7 +658,7 @@ static int exec_block(char **v, int from, int to) {
             for (int k = i + 1; k < e; k++) body[m++] = v[k];
             strcpy(close, v[e]);
             char *sp = close;
-            while (*sp && *sp != ' ' && *sp != '\t') sp++;
+            while (!kw_end(*sp)) sp++;
             *sp = '\0';
             body[m++] = close;                          // "done | say" -> "done" (kalanı çağrıya)
             static int pipe_serial;
@@ -698,6 +701,45 @@ static int exec_block(char **v, int from, int to) {
             if (r) return r;
             i = e + 1;
             continue;
+        }
+        // while/until/for/if/case ... done|fi|esac < giriş > çıkış | b: kapanışta yönlendirme ya da boru
+        // varsa blok şeffaf isimsiz fonksiyon olur ve kapanışın kalanıyla çağrılır (girişi bu kabukta okur)
+        if (is_kw(s, "while") || is_kw(s, "until") || is_kw(s, "for") || is_kw(s, "if") || is_kw(s, "case")) {
+            int depth = 1, e = -1;
+            for (int k = i + 1; k < to && e < 0; k++) {
+                if (opens_block(v[k])) depth++;
+                else if (closes_block(v[k]) && --depth == 0) e = k;
+            }
+            const char *trail = e < 0 ? "" : after_kw(v[e]);
+            if (*trail) {
+                int nb = e - i + 1;
+                char **body = malloc((size_t)nb * sizeof *body);
+                char *close = malloc(strlen(v[e]) + 1);
+                static int redir_serial;
+                char gname[32], *call = NULL;
+                snprintf(gname, sizeof gname, "_grupy%d", ++redir_serial);
+                size_t cl = strlen(gname) + strlen(trail) + 2;
+                int r = FLOW_EXIT;
+                if (body && close && (call = malloc(cl))) {
+                    for (int k = i; k < e; k++) body[k - i] = v[k];
+                    strcpy(close, v[e]);
+                    char *sp = close;
+                    while (!kw_end(*sp)) sp++;
+                    *sp = '\0';
+                    body[nb - 1] = close;                   // "done < f" -> "done"
+                    snprintf(call, cl, "%s %s", gname, trail);
+                    r = FLOW_NEXT;
+                    if (define_func(gname, body, nb)) {
+                        r = run_simple(call);
+                        unset_func(gname);
+                    }
+                }
+                redir_serial--;
+                free(call); free(body); free(close);
+                if (r) return r;
+                i = e + 1;
+                continue;
+            }
         }
         if (is_kw(s, "case")) {
             int es = find_kw(v, i + 1, to, "esac", NULL);

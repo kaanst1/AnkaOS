@@ -420,6 +420,7 @@ const char *builtins[][2] = {
     { "wait",    "arka plan işini bekle: wait [no] ($! son başlatılan)" },
     { "jobs",    "arka plan işleri (program & ile başlatılır)" },
     { "|  >  >>", "boru ve yönlendirme: ls /bin | bul a > liste.txt" },
+    { "<",       "girişi dosyadan: say < not.txt, while read s; do ...; done < liste.txt" },
     { "2>  2>&1", "hata çıktısı: cat yok 2> hata.txt, komut > log 2>&1" },
     { "\"..\" '..'", "tırnak: cat \"/ev/a (2)/not.txt\" (boşluklu adlar)" },
     { "Tab",     "tamamla: komut ve dosya adları (iki seçenek varsa listeler)" },

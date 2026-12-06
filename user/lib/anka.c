@@ -46,6 +46,7 @@ const char *getenv(const char *name) {
 int setenv(const char *name, const char *value) { return (int)syscall3(SYS_SETENV, (long)name, (long)value, 0); }
 int unsetenv(const char *name) { return (int)syscall3(SYS_SETENV, (long)name, 0, 0); }
 long env_list(char *buf, size_t size) { return syscall3(SYS_GETENV, 0, (long)buf, (long)size); }
+int set_stdin(int h) { return (int)syscall1(SYS_SET_STDIN, h); }
 int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool stdin_is_tty(void) { return syscall0(SYS_STDIN_TTY) != 0; }

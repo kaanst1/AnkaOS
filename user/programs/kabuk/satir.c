@@ -314,7 +314,7 @@ static void insert_escaped(const char *s, size_t n, char quote) {
     for (size_t i = 0; i < n; i++) {
         char c = s[i];
         bool esc = quote == '"' ? (c == '"' || c == '\\')
-                 : !quote && (c == ' ' || c == '\'' || c == '"' || c == '\\' || c == '|' || c == '>' || c == '&');
+                 : !quote && (c == ' ' || c == '\'' || c == '"' || c == '\\' || c == '|' || c == '<' || c == '>' || c == '&');
         if (esc && !insert_text("\\", 1)) return;
         if (!insert_text(&c, 1)) return;
     }
@@ -381,6 +381,7 @@ static void complete(void) {
             if (*s == '|' || *s == ';') { words = 0; redir_next = false; s++; continue; }
             if (s[0] == '&' && s[1] == '&') { words = 0; redir_next = false; s += 2; continue; }
             if (*s == '>') { redir_next = true; s += s[1] == '>' ? 2 : 1; continue; }
+            if (*s == '<') { redir_next = true; s++; continue; }
             if (s[0] == '2' && s[1] == '>') {
                 if (s[2] == '&' && s[3] == '1') s += 4;
                 else { redir_next = true; s += s[2] == '>' ? 3 : 2; }
