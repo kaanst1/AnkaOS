@@ -688,6 +688,25 @@ static int exec_block(char **v, int from, int to) {
     return FLOW_NEXT;
 }
 
+// Etkileşimli kabuk için: metinde kapanmamış blok (if/for/while/until/case/{) var mı
+bool open_blocks(const char *text) {
+    struct stmts st = { 0 };
+    bool open = false;
+    if (st_split(text, &st) && st.n) {
+        int d = 0;
+        bool bad = false;
+        for (int i = 0; i < st.n && !bad; i++) {
+            if (opens_block(st.v[i])) d++;
+            else if (closes_block(st.v[i]) && --d < 0) bad = true;      // fazla kapanış: hata çalışınca görünsün
+        }
+        bool brace;
+        int fh = func_header(st.v[st.n - 1], NULL, 64, &brace);
+        open = !bad && (d > 0 || (fh >= 0 && !brace));                 // "ad()" sonrası '{' bekleniyor
+    }
+    st_free(&st);
+    return open;
+}
+
 // Metni (satır ya da betik) çalıştırır
 void run_text(const char *text) {
     struct stmts st = { 0 };

@@ -63,6 +63,9 @@ sadece o komuta verir; `ortam` programı listeler.
 `return n`, `local AD=değer` (fonksiyon bitince eski değer döner), özyineleme (en fazla 32 derinlik). `set` tanımlıları
 listeler, `unset -f ad` siler. Fonksiyonlar boru hattında ve arka planda (`&`) çalıştırılamaz.
 **case:** `case $dosya in *.txt) …;; [0-9]*|-h) …;; *) …;; esac` (desenler: `*`, `?`, `[a-z]`, `[!x]`, `|` ile seçenek).
+**Çok satırlı giriş:** terminalde yarım kalan komut (açık `if/for/while/case/{`, kapanmamış tırnak, sonda `|`, `&&`,
+`||` ya da `\`) `> ` istemiyle devam eder; Ctrl+C vazgeçer. Geçmişe tek satır hâli yazılır (yukarı ok / Ctrl+R ile
+geri gelir ve öyle de çalışır).
 **Komut yerine koyma:** `n=$(cat x | say)`, `for f in $(ls); do …`, `"$(komut)"` (iç içe olabilir; komut kabuk
 değişkenlerini görür, sondaki satır sonları atılır).
 **Zamanlanmış görevler:** `zamanla ekle "*/10 9-17 * * 1-5" komut` (cron biçimi: dakika saat gün ay

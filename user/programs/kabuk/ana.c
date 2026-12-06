@@ -30,6 +30,119 @@ void error(const char *cmd, const char *what, long err) {
     color(RENK_NORMAL);
 }
 
+// ---- çok satırlı giriş ---------------------------------------------------------------
+// Satır yarım kaldıysa (kapanmamış tırnak, sonda \\ | && ||, açık if/for/while/case/{) "> " istemiyle
+// devamı okunur. Çalışan metin gerçek satır sonlarını içerir; geçmişe tek satırlık hâli yazılır
+// ("; " ile birleştirilir, yorumlar atılır; tırnak içinde satır sonu varsa geçmişe yazılmaz).
+static char text[4096];                 // çalıştırılacak metin (line çalışırken değişebilir)
+static size_t text_len;
+static char hist[LINE_MAX + 1];
+static size_t hist_len;
+static bool hist_ok;
+
+// 0: tamam, 1: açık tırnak, 2: tırnak dışında sonda '\\'
+static int open_quote(const char *s) {
+    char q = 0;
+    for (const char *p = s; *p; p++) {
+        if (q == '\'') { if (*p == '\'') q = 0; continue; }
+        if (q == '"') { if (*p == '\\' && p[1]) p++; else if (*p == '"') q = 0; continue; }
+        if (*p == '\\') { if (!p[1]) return 2; p++; continue; }
+        if (*p == '\'' || *p == '"') { q = *p; continue; }
+        if (*p == '#' && (p == s || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n' || p[-1] == ';'))
+            while (p[1] && p[1] != '\n') p++;
+    }
+    return q ? 1 : 0;
+}
+
+// Satırın yorumsuz, sondaki boşlukları atılmış uzunluğu (geçmiş ve satır sonu işleci için)
+static size_t code_len(const char *s, size_t n) {
+    char q = 0;
+    size_t i = 0;
+    for (; i < n; i++) {
+        char c = s[i];
+        if (q == '\'') { if (c == '\'') q = 0; continue; }
+        if (q == '"') { if (c == '\\' && i + 1 < n) i++; else if (c == '"') q = 0; continue; }
+        if (c == '\\') { i++; continue; }
+        if (c == '\'' || c == '"') { q = c; continue; }
+        if (c == '#' && (i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == ';')) break;
+    }
+    if (i > n) i = n;
+    while (i && (s[i - 1] == ' ' || s[i - 1] == '\t')) i--;
+    return i;
+}
+
+static bool ends_with(const char *s, size_t n, const char *suffix) {
+    size_t l = strlen(suffix);
+    return n >= l && !memcmp(s + n - l, suffix, l);
+}
+
+static bool ends_with_op(const char *s, size_t n) {
+    return ends_with(s, n, "|") || ends_with(s, n, "&&");                // "||" de '|' ile biter
+}
+
+// Sonda anahtar kelime (do, then, else, {, in): ardından ';' gerekmez
+static bool ends_kw(const char *s, size_t n, const char *kw) {
+    size_t l = strlen(kw);
+    return ends_with(s, n, kw) && (n == l || s[n - l - 1] == ' ' || s[n - l - 1] == '\t' || s[n - l - 1] == ';');
+}
+
+static void hist_append(const char *s, size_t n, const char *sep) {
+    while (n && (*s == ' ' || *s == '\t')) { s++; n--; }
+    size_t l = strlen(sep);
+    if (!n) return;
+    if (hist_len + l + n > LINE_MAX) { hist_ok = false; return; }
+    if (hist_len) { memcpy(hist + hist_len, sep, l); hist_len += l; }
+    memcpy(hist + hist_len, s, n);
+    hist_len += n;
+    hist[hist_len] = '\0';
+}
+
+// line'daki ilk satırdan başlayarak tamamlanmış metni text'e toplar; false: Ctrl+C ile vazgeçildi
+static bool read_more(void) {
+    memcpy(text, line, line_len + 1);
+    text_len = line_len;
+    hist_len = 0;
+    hist_ok = true;
+    bool multi = false;
+    size_t line_start = 0;                                               // son satırın text içindeki başı
+    hist_append(line, code_len(line, line_len), "");
+    for (;;) {
+        int oq = open_quote(text);
+        size_t cl = line_start + code_len(text + line_start, text_len - line_start);
+        bool op = !oq && ends_with_op(text, cl);
+        if (!oq && !op && !open_blocks(text)) break;
+        multi = true;
+        const char *sep;
+        if (oq == 2) { text_len--; sep = ""; }                         // \\ + Enter: satır birleşir
+        else {
+            // | && || sonrası: aynı komutun devamı (satır sonu ifade ayırırdı; yorum atılır)
+            if (op) { text_len = cl; text[text_len++] = ' '; }
+            else text[text_len++] = '\n';
+            if (oq == 1) hist_ok = false;                                // tırnak içinde satır sonu
+            const char *h = hist;
+            size_t n = hist_len;
+            sep = !n || ends_with(h, n, ";") || ends_with_op(h, n) || ends_kw(h, n, "do") || ends_kw(h, n, "then")
+                  || ends_kw(h, n, "else") || ends_kw(h, n, "{") || ends_kw(h, n, "in") ? " " : "; ";
+        }
+        line_start = text_len;
+        text[text_len] = '\0';
+        color(RENK_SOLUK); printf("> "); color(RENK_NORMAL);
+        if (!read_line()) return false;
+        if (text_len + line_len + 1 >= sizeof text) {
+            color(RENK_KIRMIZI); eprintf("kabuk: komut çok uzun (en fazla %u bayt)\n", (unsigned)sizeof text - 1); color(RENK_NORMAL);
+            return false;
+        }
+        memcpy(text + text_len, line, line_len + 1);
+        text_len += line_len;
+        size_t c = code_len(line, line_len);
+        if (oq == 2 && hist_len && hist[hist_len - 1] == '\\') hist[--hist_len] = '\0';
+        hist_append(line, c, sep);
+    }
+    if (!multi) add_history();
+    else if (hist_ok && hist_len) add_history_text(hist, hist_len);
+    return true;
+}
+
 int main(int argc, char **argv) {
     anka_ignore_epipe = true;   // borunun okuyanı kalsa da kabuk çalışmaya devam etmeli
     if (!getenv("EV")) var_assign("EV", "/ev", true);   // ev dizini (~); programlar da görür
@@ -64,11 +177,9 @@ int main(int argc, char **argv) {
         check_jobs();
         prompt();
         if (!read_line()) { last_status = 130; continue; }
-        add_history();
-        static char copy[LINE_MAX + 1];
-        memcpy(copy, line, line_len + 1);       // line, çalışan komut sırasında değişmesin
+        if (!read_more()) { last_status = 130; continue; }
         aborted = false;
-        run_text(copy);
+        run_text(text);
         if (exit_requested) break;
     }
     printf("Güle güle!\n");

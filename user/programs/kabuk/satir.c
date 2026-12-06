@@ -275,18 +275,20 @@ void clear_history(void) {
     file_lines = 0;
 }
 
-void add_history(void) {
-    if (line_len == 0 || line[0] == ' ') return;
+void add_history(void) { add_history_text(line, line_len); }
+
+void add_history_text(const char *s, size_t n) {
+    if (n == 0 || n > LINE_MAX || s[0] == ' ') return;
     int before = hist_count;
     char *last = hist_count ? history[hist_count - 1] : NULL;
-    push_history(line, line_len);
+    push_history(s, n);
     if (hist_count == before && hist_count && history[hist_count - 1] == last) return;   // aynısı: eklenmedi
     if (!interactive) return;
     if (++file_lines > 2 * HIST_MAX) { rewrite_history(); return; }
     char buf[LINE_MAX + 2];
-    memcpy(buf, line, line_len);
-    buf[line_len] = '\n';
-    file_write(HIST_FILE, buf, line_len + 1, true);
+    memcpy(buf, s, n);
+    buf[n] = '\n';
+    file_write(HIST_FILE, buf, n + 1, true);
 }
 
 // ---- Tab tamamlama ----------------------------------------------------------------

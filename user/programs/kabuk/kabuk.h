@@ -46,6 +46,7 @@ void error(const char *cmd, const char *what, long err);    // "komut: ne: hata"
 void prompt(void);
 bool read_line(void);                   // false: Ctrl+C
 void add_history(void);
+void add_history_text(const char *s, size_t n);           // çok satırlı girişin tek satırlık hâli
 void load_history(void);                // HIST_FILE'dan (etkileşimli kabuk açılırken)
 void clear_history(void);               // history -c
 
@@ -86,7 +87,8 @@ bool run_internal(int argc, char **argv);                    // false: böyle bi
 void run_pipeline(char **tok, int ntok);
 
 // ---- betik.c ----
-void run_text(const char *text);                             // satır ya da betik metni
+void run_text(const char *text);
+bool open_blocks(const char *text);                          // kapanmamış if/for/while/case/{ var mı                             // satır ya da betik metni
 int run_file(const char *path);                              // source / betik dosyası; çıkış kodu
 extern bool returning;                                       // return: fonksiyon gövdesi biter
 bool is_func(const char *name);

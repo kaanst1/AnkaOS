@@ -417,7 +417,7 @@ def kabuk(t):
     expect(vm.run('echo a"b c"d').strip() == "ab cd", "kelime içi tırnak")
     expect(vm.run("echo 'tek \"çift\" içinde'").strip() == 'tek "çift" içinde', "tek tırnak")
     expect(vm.run('echo "k: \\"x\\""').strip() == 'k: "x"', "çift tırnakta kaçış")
-    expect_in("kapanmamış çift tırnak", vm.run('echo "yarım'))
+    expect_in("kapanmamış çift tırnak", vm.run("""kabuk -c 'echo "yarım'"""))
     # Standart hata yönlendirmesi: 2>, 2>>, 2>&1
     expect(vm.run("cat /yok.txt 2> /tmp/h.txt").strip() == "", "2> ekrana yazmamalı")
     vm.run("cat /yok2.txt 2>> /tmp/h.txt")
@@ -533,7 +533,7 @@ def betik(t):
     expect(out("for x in 1 2 3 4; do if [ $((x % 2)) -eq 0 ]; then continue; fi; echo t$x; done") == "t1\nt3", "continue")
     expect(out("for a in 1 2; do for b in x y; do echo $a$b; done; done") == "1x\n1y\n2x\n2y", "iç içe döngü")
     expect(out('[ abc = abc ] && echo eş; [ 5 -gt 3 ] && echo büyük; [ -z "" ] && echo boş; [ ! -e /yok ] && echo yok') == "eş\nbüyük\nboş\nyok", "test / [")
-    expect_in("sözdizimi hatası", vm.run("if true; then echo a"))
+    expect_in("sözdizimi hatası", vm.run("kabuk -c 'if true; then echo a'"))
     expect_in("beklenmeyen 'done'", vm.run("done"))
     # Dosyadan betik: argümanlar, yorumlar, çok satırlı yapı, exit kodu
     lines = ["#!/bin/kabuk", "# toplama betiği", 'echo "betik: $0 $# $1 $2"', "toplam=0",
@@ -589,7 +589,7 @@ def betik(t):
 
 @test
 def fonksiyon(t):
-    """Fonksiyonlar ve case: argümanlar, return, local, özyineleme; desenler, |, değişkenli desen."""
+    """Fonksiyonlar, case ve çok satırlı giriş: return, local, özyineleme; desenler; "> " devam istemi."""
     vm = t.vm()
     vm.boot()
     def out(cmd):
@@ -609,7 +609,7 @@ def fonksiyon(t):
     expect_in("yaz2() { echo [$@]; }", vm.run("set"))
     expect_in("boru hattında", vm.run("selam | say"))
     expect_in("sadece fonksiyon içinde", vm.run("return 1"))
-    expect_in("'}' eksik", vm.run("k() { echo a"))
+    expect_in("'}' eksik", vm.run("kabuk -c 'k() { echo a'"))
     vm.run("unset -f selam")
     expect_in("Bilinmeyen komut", vm.run("selam"))
     expect_in("çok derin", vm.run("sonsuz() { sonsuz; }; sonsuz"))
@@ -620,7 +620,7 @@ def fonksiyon(t):
     expect(out("p='a*'; case abc in $p) echo eşleşti;; esac") == "eşleşti", "değişkenli desen")
     expect(out("case çay in ?ay) echo tek-harf;; esac") == "tek-harf", "? bir UTF-8 karakter")
     expect(out("case x in a) echo a;; esac; echo $?") == "0", "eşleşmeyen case 0")
-    expect_in("'esac' eksik", vm.run("case x in a) echo a;;"))
+    expect_in("'esac' eksik", vm.run("kabuk -c 'case x in a) echo a;;'"))
     # Dosyadan: çok satırlı fonksiyon + case
     lines = ["tur() {", "    case $1 in", "        -h|--yardım)", "            echo yardım", "            ;;",
              "        [a-z]*) echo kelime:$1 ;;", "        *)", "            echo bilinmiyor", "            return 4", "    esac", "}",
@@ -629,6 +629,32 @@ def fonksiyon(t):
     for l in lines:
         vm.run("echo '" + l + "' >> /ev/c.sh")
     expect(out("kabuk /ev/c.sh -h abc") == "yardım\nkelime:abc\nbilinmiyor\nson 4", "betikte fonksiyon + case")
+    # Etkileşimli çok satırlı giriş: "> " devam istemi
+    def multi(*lines):
+        for l in lines[:-1]:
+            start = len(vm.text())
+            vm.send(l + "\r")
+            vm.wait_for(re.compile(r"\n> $"), 10, start)
+        return "\n".join(l for l in vm.run(lines[-1]).strip().split("\n")
+                         if not re.match(r"\[.* çıkış kodu \d+\]$", l))
+    expect(multi("for i in 1 2", "do", "  echo s$i", "done") == "s1\ns2", "çok satırlı for")
+    multi("topla() {", "  echo $(($1 + $2))  # yorum", "}")
+    expect(out("topla 2 3") == "5", "çok satırlı fonksiyon")
+    expect(multi("case b in", "  a) echo A ;;", "  b) echo B ;;", "esac") == "B", "çok satırlı case")
+    expect(multi("echo bir iki |", "say") .startswith("1 satır, 2 kelime"), "sonda | ile devam")
+    expect(multi("echo 'a", "b'") == "a\nb", "tırnak içinde satır sonu")
+    expect(multi("echo uzun \\", "satır") == "uzun satır", "\\ ile devam")
+    hist = vm.run("history")
+    expect("for i in 1 2 do echo s$i; done" not in hist and "for i in 1 2; do echo s$i; done" in hist
+           and "topla() { echo $(($1 + $2)); }" in hist and "case b in a) echo A ;; b) echo B ;; esac" in hist
+           and "echo bir iki | say" in hist and "echo uzun satır" in hist and "echo 'a" not in hist,
+           f"çok satırlı girişin geçmişi:\n{hist}")
+    expect(out("\x12for i in") == "s1\ns2", "geçmişten (Ctrl+R) tek satır hâli çalışır")
+    start = len(vm.text())
+    vm.send("if true\r")
+    vm.wait_for(re.compile(r"\n> $"), 10, start)
+    vm.ctrl_c()
+    expect(out("echo sonra") == "sonra", "devam isteminde Ctrl+C")
 
 
 @test
