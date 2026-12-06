@@ -82,6 +82,181 @@ static void cmd_echo(int argc, char **argv) {
     if (r < 0) error("echo", argv[redir + 1], r);
 }
 
+// ---- printf --------------------------------------------------------------------
+
+struct pbuf { char b[1024]; size_t n; };
+
+static void pb_put(struct pbuf *o, const char *s, size_t n) {
+    while (n) {
+        if (o->n == sizeof o->b) { write(o->b, o->n); o->n = 0; }
+        size_t k = sizeof o->b - o->n < n ? sizeof o->b - o->n : n;
+        memcpy(o->b + o->n, s, k);
+        o->n += k; s += k; n -= k;
+    }
+}
+
+static void pb_pad(struct pbuf *o, size_t fill) { while (fill--) pb_put(o, " ", 1); }
+
+// \n \t \\ ... kaçışı; *s kaçıştan sonraki karaktere ilerler. \c: çıktıyı bitir (-1).
+static int printf_escape(const char **s) {
+    char c = *(*s)++;
+    switch (c) {
+    case 'n': return '\n';
+    case 't': return '\t';
+    case 'r': return '\r';
+    case 'a': return '\a';
+    case 'e': return 033;
+    case '\\': return '\\';
+    case 'c': return -1;
+    case '0': {
+        int v = 0;
+        for (int i = 0; i < 3 && **s >= '0' && **s <= '7'; i++) v = v * 8 + (*(*s)++ - '0');
+        return v;
+    }
+    case '\0': (*s)--; return '\\';
+    default: (*s)--; return '\\';
+    }
+}
+
+static bool printf_number(const char *a, long *v) {
+    const char *p = a;
+    bool neg = false;
+    if (*p == '+' || *p == '-') neg = *p++ == '-';
+    long r = 0;
+    if (*p == '\'' || *p == '"') { *v = (unsigned char)p[1]; return true; }  // 'a → karakter kodu
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && p[2]) {
+        for (p += 2; *p; p++) {
+            int d = *p >= '0' && *p <= '9' ? *p - '0' : (*p | 32) >= 'a' && (*p | 32) <= 'f' ? (*p | 32) - 'a' + 10 : -1;
+            if (d < 0) return false;
+            r = r * 16 + d;
+        }
+    } else {
+        if (!*p) return false;
+        for (; *p; p++) { if (*p < '0' || *p > '9') return false; r = r * 10 + (*p - '0'); }
+    }
+    *v = neg ? -r : r;
+    return true;
+}
+
+static int cmd_printf(int argc, char **argv) {
+    if (argc < 2) { eprintf("Kullanım: printf biçim [değer...]  (%%s %%d %%x %%c %%%%, \\n \\t)\n"); return 2; }
+    const char *fmt = argv[1];
+    int ai = 2, status = 0;
+    struct pbuf o = { .n = 0 };
+    bool stop = false;
+    do {
+        int used = ai;
+        for (const char *f = fmt; *f && !stop; ) {
+            if (*f == '\\') {
+                f++;
+                int c = printf_escape(&f);
+                if (c < 0) { stop = true; break; }
+                char ch = (char)c; pb_put(&o, &ch, 1);
+                continue;
+            }
+            if (*f != '%') {
+                const char *e = f;
+                while (*e && *e != '%' && *e != '\\') e++;
+                pb_put(&o, f, (size_t)(e - f)); f = e;
+                continue;
+            }
+            const char *spec = f++;
+            if (*f == '%') { pb_put(&o, "%", 1); f++; continue; }
+            bool left = false, zero = false, plus = false;
+            for (;; f++) {
+                if (*f == '-') left = true; else if (*f == '0') zero = true; else if (*f == '+') plus = true;
+                else break;
+            }
+            int width = 0, prec = -1;
+            if (*f == '*') { f++; width = ai < argc ? atoi(argv[ai++]) : 0; if (width < 0) { left = true; width = -width; } }
+            else while (*f >= '0' && *f <= '9') width = width * 10 + (*f++ - '0');
+            if (*f == '.') {
+                f++; prec = 0;
+                if (*f == '*') { f++; prec = ai < argc ? atoi(argv[ai++]) : 0; }
+                else while (*f >= '0' && *f <= '9') prec = prec * 10 + (*f++ - '0');
+            }
+            char conv = *f;
+            if (!conv) { pb_put(&o, spec, (size_t)(f - spec)); break; }
+            f++;
+            const char *arg = ai < argc ? argv[ai++] : NULL;
+            if (conv == 's' || conv == 'c' || conv == 'b') {
+                const char *s = arg ? arg : "";
+                char tmp[LINE_MAX + 1];
+                if (conv == 'b') {          // %b: değerdeki kaçışları da işle
+                    size_t n = 0;
+                    for (const char *p = s; *p && n < LINE_MAX; ) {
+                        if (*p == '\\') { p++; int c = printf_escape(&p); if (c < 0) { stop = true; break; } tmp[n++] = (char)c; }
+                        else tmp[n++] = *p++;
+                    }
+                    tmp[n] = '\0'; s = tmp;
+                }
+                size_t len = strlen(s);
+                if (conv == 'c') { len = 1; while (len < strlen(s) && ((unsigned char)s[len] & 0xC0) == 0x80) len++; if (!*s) len = 0; }
+                else if (prec >= 0) {       // en fazla prec karakter (UTF-8 bütün kalır)
+                    size_t i = 0; int k = 0;
+                    while (s[i] && k < prec) { i++; while (((unsigned char)s[i] & 0xC0) == 0x80) i++; k++; }
+                    len = i;
+                }
+                size_t chars = 0;
+                for (size_t i = 0; i < len; i++) if (((unsigned char)s[i] & 0xC0) != 0x80) chars++;
+                size_t fill = (size_t)width > chars ? (size_t)width - chars : 0;
+                if (!left) pb_pad(&o, fill);
+                pb_put(&o, s, len);
+                if (left) pb_pad(&o, fill);
+            } else if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+                long v = 0;
+                if (arg && !printf_number(arg, &v)) {
+                    eprintf("printf: geçersiz sayı: %s\n", arg);
+                    status = 1;
+                }
+                char sub[32], out[96];
+                if (conv == 'o') {          // biçimlendiricide %o yok: elle
+                    char t[24]; int n = 0; unsigned long u = (unsigned long)v;
+                    do { t[n++] = (char)('0' + u % 8); u /= 8; } while (u);
+                    for (int i = 0; i < n / 2; i++) { char c = t[i]; t[i] = t[n - 1 - i]; t[n - 1 - i] = c; }
+                    t[n] = '\0';
+                    snprintf(sub, sizeof sub, "%%%s%s%ds", left ? "-" : "", zero && !left ? "0" : "", width);
+                    snprintf(out, sizeof out, sub, t);
+                } else {
+                    char num[40];
+                    snprintf(num, sizeof num, conv == 'x' ? "%lx" : conv == 'X' ? "%lX" : conv == 'u' ? "%lu" : "%ld", v);
+                    if (plus && v >= 0 && (conv == 'd' || conv == 'i')) { memmove(num + 1, num, strlen(num) + 1); num[0] = '+'; }
+                    if (prec >= 0) {        // en az prec basamak
+                        bool sign = num[0] == '-' || num[0] == '+';
+                        int digits = (int)strlen(num) - sign;
+                        if (digits < prec && prec < 30) {
+                            int add = prec - digits;
+                            memmove(num + sign + add, num + sign, strlen(num + sign) + 1);
+                            memset(num + sign, '0', (size_t)add);
+                        }
+                        zero = false;
+                    }
+                    int nl = (int)strlen(num);
+                    int fill = width > nl ? width - nl : 0;
+                    size_t k = 0;
+                    if (left) { memcpy(out, num, (size_t)nl); k = (size_t)nl; while (fill-- > 0 && k < sizeof out - 1) out[k++] = ' '; }
+                    else if (zero) {
+                        size_t sgn = num[0] == '-' || num[0] == '+';
+                        if (sgn) out[k++] = num[0];
+                        while (fill-- > 0 && k < sizeof out - 1) out[k++] = '0';
+                        memcpy(out + k, num + sgn, (size_t)nl - sgn); k += (size_t)nl - sgn;
+                    } else { while (fill-- > 0 && k < sizeof out - 1) out[k++] = ' '; memcpy(out + k, num, (size_t)nl); k += (size_t)nl; }
+                    out[k] = '\0';
+                }
+                pb_put(&o, out, strlen(out));
+            } else {
+                eprintf("printf: bilinmeyen biçim: %%%c\n", conv);
+                if (arg) ai--;
+                status = 1;
+                stop = true;
+            }
+        }
+        if (ai == used) break;              // biçim değer tüketmediyse tekrarlama
+    } while (ai < argc && !stop);
+    if (o.n) write(o.b, o.n);
+    return status;
+}
+
 static void cmd_cp(int argc, char **argv) {
     if (argc != 3) { eprintf("Kullanım: cp kaynak hedef\n"); return; }
     struct anka_stat st, dst;
@@ -411,6 +586,7 @@ const char *builtins[][2] = {
     { "cat",     "dosya içeriği" },
     { "tree",    "dizin ağacı" },
     { "echo",    "yaz: echo metin [> dosya | >> dosya]" },
+    { "printf",  "biçimli yaz: printf \"%-8s %3d\\n\" ad sayı ... (%s %d %x %c %b, \\n \\t)" },
     { "mkdir",   "dizin oluştur: mkdir [-p] yol" },
     { "touch",   "boş dosya" },
     { "cp",      "kopyala: cp kaynak hedef" },
@@ -582,6 +758,7 @@ bool run_internal(int argc, char **argv) {
     else if (!strcmp(c, "pwd")) { char b[256]; getcwd(b, sizeof b); printf("%s\n", b); }
     else if (!strcmp(c, "cat")) cmd_cat(argc, argv);
     else if (!strcmp(c, "echo")) cmd_echo(argc, argv);
+    else if (!strcmp(c, "printf")) last_status = cmd_printf(argc, argv);
     else if (!strcmp(c, "tree")) cmd_tree(argc, argv);
     else if (!strcmp(c, "cp")) cmd_cp(argc, argv);
     else if (!strcmp(c, "mkdir") || !strcmp(c, "rm") || !strcmp(c, "touch")) {
