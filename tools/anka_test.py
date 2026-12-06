@@ -76,7 +76,11 @@ class VM:
             if nvme_bs:
                 dev += f",logical_block_size={nvme_bs},physical_block_size={nvme_bs}"
             args += ["-drive", f"file={nvme},format=raw,if=none,id=nv0", "-device", dev]
-        args += ["-nic", f"user,model={nic}"] if nic else ["-nic", "none"]
+        if nic and os.environ.get("ANKA_PCAP"):      # hata ayıklama: ağ trafiğini <ad>.pcap'e yaz
+            args += ["-netdev", "user,id=n0", "-device", f"{nic},netdev=n0",
+                     "-object", f"filter-dump,id=d0,netdev=n0,file={os.path.join(workdir, name + '.pcap')}"]
+        else:
+            args += ["-nic", f"user,model={nic}"] if nic else ["-nic", "none"]
         if sound:
             args += ["-audiodev", f"wav,id=snd0,path={sound}", "-device", "intel-hda",
                      "-device", "hda-output,audiodev=snd0"]
@@ -531,6 +535,17 @@ def betik(t):
     r = out("kabuk -c 'merhaba & p=$!; [ $p -gt 0 ] && echo pid-var; wait'")
     expect("pid-var" in r and "Merhaba!" in r, f"$! ve wait:\n{r}")
     expect_in("bu kabuğun programı değil", vm.run("wait 99999"))
+    # Yönlendirmeli / borulu arka plan işi: beklemeden döner, wait hepsini toplar
+    r = out("kabuk -c 'yuk 300 > /tmp/bg.txt & echo hemen; wait $!; echo kod $?'; cat /tmp/bg.txt")
+    expect(r.startswith("hemen\nkod 0") and "asal" in r, f"komut > dosya &:\n{r}")
+    r = out("kabuk -c 'echo a b c | say > /tmp/bg2.txt & wait; cat /tmp/bg2.txt'")
+    expect(r.startswith("1 satır, 3 kelime"), f"kabuk komutu | program > dosya &:\n{r}")
+    r = vm.run("yuk 200 | say > /tmp/bg3.txt &")
+    expect_in("arka planda", r, "etkileşimli boru hattı &")
+    expect_in("yuk | ...", vm.run("jobs"))
+    vm.run("wait")
+    expect_in("satır", vm.run("cat /tmp/bg3.txt"))
+    expect_in("arka planda iş yok", vm.run("jobs"))
     expect(out("echo 2 2>&1 | say").startswith("1 satır"), "2>&1 & ayırıcı sayılmaz")
     vm.run("echo 'V=kaynak; shift' > /ev/v.sh")
     expect(out(". /ev/v.sh; echo $V") == "kaynak", "source / .")
@@ -637,6 +652,7 @@ def dayaniklilik(t):
             "getir http://10.0.2.2:1/yok > /tmp/g2.txt 2> /tmp/e2.txt",
             "resim /belgeler/resimler/gun_batimi.png & sleep 100 > /tmp/sl.txt; kill $! > /tmp/kl.txt; wait $!",
             "merhaba & wait $!",
+            "echo a b | say | bul satır > /tmp/bgs.txt & wait $!",
             "echo $i > /ev/kalici.txt",
             "if [ $((i % 10)) -eq 0 ]; then sync; fi",
             "echo $i > /tmp/sayac.txt",
@@ -658,6 +674,8 @@ def dayaniklilik(t):
         def rounds(n):
             t0 = time.time()
             vm.run(f"kabuk /tmp/yuk.sh {n}", timeout=600)
+            # Ölçümü yapan uzun ömürlü kabukta da arka plan boru hattı (betik kabuğu çıkınca çocukları zaten temizlenir)
+            vm.run(f"j=0; while [ $j -lt {n // 3} ]; do echo a b | say | bul satır > /tmp/bgi.txt & wait $!; j=$((j+1)); done", timeout=120)
             expect(vm.run("cat /tmp/sayac.txt").strip() == str(n - 1), f"{n} tur tamamlanmadı")
             return time.time() - t0
 

@@ -23,9 +23,12 @@ extern size_t line_len;
 extern char *history[HIST_MAX];
 extern int hist_count;
 
-struct job { long pid; int num; char name[32]; bool used; };
+#define JOB_PIDS 8
+// pid: işin ana programı ($!); rest: boru hattının diğer aşamaları (hepsi toplanınca iş biter)
+struct job { long pid; int num; char name[32]; bool used; bool main_done; long code; long rest[JOB_PIDS]; int nrest; };
 extern struct job jobs[MAX_JOBS];       // arka plan işleri (&)
 extern int job_serial;
+int add_job(long pid, const long *rest, int nrest, const char *name);
 
 extern int last_status;                 // son komutun çıkış kodu ($?); && ve || buna bakar
 extern bool exit_requested;             // exit komutu: betik/kabuk biter

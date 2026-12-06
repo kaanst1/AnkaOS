@@ -16,7 +16,7 @@ void run_pipeline(char **tok, int ntok) {
 
     // Standart hata yönlendirmeleri (hattın herhangi bir yerinde, tüm hatta uygulanır)
     const char *err_file = NULL;
-    bool err_app = false, err_to_out = false;
+    bool err_app = false, err_to_out = false, bg = false;
     int m = 0;
     for (int i = 0; i < ntok; i++) {
         if (tok[i] == op_err || tok[i] == op_err_app) {
@@ -27,7 +27,11 @@ void run_pipeline(char **tok, int ntok) {
             continue;
         }
         if (tok[i] == op_err_out) { err_to_out = true; continue; }
-        if (tok[i] == op_bg) { eprintf("kabuk: & boru hattı ve yönlendirmelerle birlikte desteklenmiyor\n"); return; }
+        if (tok[i] == op_bg) {
+            if (i != ntok - 1) { eprintf("kabuk: & komutun sonunda olmalı\n"); return; }
+            bg = true;
+            continue;
+        }
         tok[m++] = tok[i];
     }
     ntok = m;
@@ -115,6 +119,25 @@ void run_pipeline(char **tok, int ntok) {
     }
     if (prev_err != -100) set_stderr(prev_err);
     if (ep[1] >= 0) close(ep[1]);     // hata borusunun kabuktaki ucu: aşamalar bitince 'yaz' EOF görür
+
+    // Arka plan (... &): beklemeden iş olarak kaydet. Kabuk komutuyla başlayan hatta o aşama
+    // yukarıda kabuğun içinde çalıştı; geri kalanlar (yönlendirmenin 'yaz'ı dahil) arka planda.
+    if (bg) {
+        long main_pid = pids[n - 1] > 0 && !(internal0 && n == 1) ? pids[n - 1] : err_pid;
+        long rest[JOB_PIDS];
+        int nrest = 0;
+        for (int i = internal0 ? 1 : 0; i < n - 1; i++) if (pids[i] > 0 && nrest < JOB_PIDS) rest[nrest++] = pids[i];
+        if (err_pid > 0 && err_pid != main_pid && nrest < JOB_PIDS) rest[nrest++] = err_pid;
+        if (main_pid <= 0) { last_status = internal0 ? last_status : 126; return; }
+        char name[32];
+        snprintf(name, sizeof name, "%s%s", stage_argv[0][0], n > 1 ? " | ..." : "");
+        last_bg_pid = main_pid;
+        last_status = 0;
+        int num = add_job(main_pid, rest, nrest, name);
+        if (num < 0) eprintf("Çok fazla arka plan işi; bu iş izlenmeden çalışacak\n");
+        else if (interactive) { color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", num, main_pid); color(RENK_NORMAL); }
+        return;
+    }
 
     // Hepsini bekle; Ctrl+C hepsini durdurur
     bool interrupted = false;

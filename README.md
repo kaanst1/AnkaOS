@@ -45,7 +45,7 @@ imajı oluşturup QEMU'ya SATA disk olarak bağlar. Değişiklikler 2 saniye iç
 biçimlendirilir. `disk` durum gösterir, `disk sifirla evet` diski sıfırlar, `make disk-reset` imajı siler.
 
 **Kabuk sözdizimi:** boru `a | b | c`, çıktı `> dosya` / `>> dosya`, hata çıktısı `2> dosya` / `2>> dosya`,
-ikisi birlikte `komut > dosya 2>&1` (ya da `komut 2>&1 | bul hata`), arka plan `komut &`. Boşluklu adlar
+ikisi birlikte `komut > dosya 2>&1` (ya da `komut 2>&1 | bul hata`), arka plan `komut &` (boru ve yönlendirmeyle de: `yuk 1000 | say > sonuc.txt &`). Boşluklu adlar
 için tırnak: `cat "/ev/a (2)/not.txt"`, `'tek tırnak içi olduğu gibi'`, çift tırnakta `\"` kaçışı, tırnak dışında
 `\ ` (ters bölü + karakter). Tırnaklı işaretler metindir: `echo "a > b"`. **Tab** komut ve dosya adını tamamlar
 (birden çok seçenek varsa ortak kısmı ekler, sonra listeler; boşluklu adları kendisi kaçışlar). Satırda ←/→, Home/End

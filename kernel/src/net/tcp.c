@@ -7,6 +7,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "mm.h"
+#include "kprintf.h"
 
 #define TCP_MAX_CONNS 8
 #define RX_BUF_SIZE   65536
@@ -108,6 +109,15 @@ void tcp_input(ip4_t src, const uint8_t *seg, size_t len) {
         if ((h->flags & F_ACK) && seq_lt(c->snd_una, ack) && seq_le(ack, c->snd_nxt)) c->snd_una = ack;
         bool need_ack = false;
         if (dlen > 0) {
+            // Kısmen eski veri taşıyan segment (karşı taraf yeniden gönderirken segmentleri birleştirebilir):
+            // baştaki zaten alınmış kısmı atla. Eskiden tümü düşürülüyordu; karşı taraf aynı segmenti
+            // giderek seyrelen aralıklarla ~10 dk yeniden gönderip vazgeçiyordu.
+            if (seq_lt(seq, c->rcv_nxt) && seq_lt(c->rcv_nxt, seq + (uint32_t)dlen)) {
+                uint32_t skip = c->rcv_nxt - seq;
+                data += skip;
+                dlen -= skip;
+                seq = c->rcv_nxt;
+            }
             if (seq == c->rcv_nxt) {
                 size_t room = RX_BUF_SIZE - c->rx_len, n = dlen < room ? dlen : room;
                 for (size_t i = 0; i < n; i++) c->rx[(c->rx_head + c->rx_len + i) % RX_BUF_SIZE] = data[i];

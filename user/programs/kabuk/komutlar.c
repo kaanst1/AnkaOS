@@ -164,13 +164,41 @@ static void cmd_ps(void) {
     printf("  %ld görev\n", n);
 }
 
+// Arka plan işi kaydet; iş numarası ya da yer yoksa -1 (programlar yine çalışır, wait #no ile beklenebilir)
+int add_job(long pid, const long *rest, int nrest, const char *name) {
+    for (int i = 0; i < MAX_JOBS; i++) {
+        if (jobs[i].used) continue;
+        struct job *j = &jobs[i];
+        memset(j, 0, sizeof *j);
+        j->pid = pid;
+        j->num = ++job_serial;
+        j->used = true;
+        for (int k = 0; k < nrest && k < JOB_PIDS; k++) if (rest[k] > 0) j->rest[j->nrest++] = rest[k];
+        snprintf(j->name, sizeof j->name, "%s", name);
+        return j->num;
+    }
+    return -1;
+}
+
+// İşin programlarını topla (block: bitmelerini bekle). Hepsi bittiyse true; j->code ana programın çıkış kodu
+static bool reap_job(struct job *j, bool block) {
+    for (int k = 0; k < j->nrest; ) {
+        long r = wait_pid(j->rest[k], block);
+        if (r == E_CALISIYOR) { k++; continue; }
+        j->rest[k] = j->rest[--j->nrest];
+    }
+    if (!j->main_done) {
+        long r = wait_pid(j->pid, block);
+        if (r != E_CALISIYOR) { j->main_done = true; j->code = r; }
+    }
+    return j->main_done && !j->nrest;
+}
+
 void check_jobs(void) {
     for (int i = 0; i < MAX_JOBS; i++) {
-        if (!jobs[i].used) continue;
-        long code = wait_pid(jobs[i].pid, false);
-        if (code == E_CALISIYOR) continue;
+        if (!jobs[i].used || !reap_job(&jobs[i], false)) continue;
         color(RENK_SOLUK);
-        printf("[iş %d] bitti: %s (#%ld, çıkış kodu %ld)\n", jobs[i].num, jobs[i].name, jobs[i].pid, code);
+        printf("[iş %d] bitti: %s (#%ld, çıkış kodu %ld)\n", jobs[i].num, jobs[i].name, jobs[i].pid, jobs[i].code);
         color(RENK_NORMAL);
         jobs[i].used = false;
     }
@@ -180,12 +208,14 @@ void check_jobs(void) {
 static void cmd_wait(int argc, char **argv) {
     if (argc < 2) {
         for (int i = 0; i < MAX_JOBS; i++)
-            if (jobs[i].used) { last_status = (int)wait_pid(jobs[i].pid, true); jobs[i].used = false; }
+            if (jobs[i].used) { reap_job(&jobs[i], true); last_status = (int)jobs[i].code; jobs[i].used = false; }
         return;
     }
     for (int a = 1; a < argc; a++) {
         long pid = atoi(argv[a][0] == '#' ? argv[a] + 1 : argv[a]);
-        for (int i = 0; i < MAX_JOBS; i++) if (jobs[i].used && jobs[i].pid == pid) jobs[i].used = false;
+        struct job *j = NULL;
+        for (int i = 0; i < MAX_JOBS; i++) if (jobs[i].used && jobs[i].pid == pid) j = &jobs[i];
+        if (j) { reap_job(j, true); j->used = false; last_status = (int)j->code; continue; }
         long code = wait_pid(pid, true);
         last_status = code == E_COCUK_YOK ? 127 : (int)code;
         if (code == E_COCUK_YOK) eprintf("wait: #%s bu kabuğun programı değil\n", argv[a]);
@@ -271,12 +301,9 @@ static bool run_program(int argc, char **argv, bool background) {
     last_status = 0;
     if (background) {
         last_bg_pid = pid;
-        int slot = -1;
-        for (int i = 0; i < MAX_JOBS; i++) if (!jobs[i].used) { slot = i; break; }
-        if (slot < 0) { eprintf("Çok fazla arka plan işi; bu iş izlenmeden çalışacak (wait #%ld ile beklenebilir)\n", pid); return true; }
-        jobs[slot] = (struct job){ pid, ++job_serial, "", true };
-        snprintf(jobs[slot].name, sizeof jobs[slot].name, "%s", argv[0]);
-        if (interactive) { color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", job_serial, pid); color(RENK_NORMAL); }
+        int num = add_job(pid, NULL, 0, argv[0]);
+        if (num < 0) { eprintf("Çok fazla arka plan işi; bu iş izlenmeden çalışacak (wait #%ld ile beklenebilir)\n", pid); return true; }
+        if (interactive) { color(RENK_SOLUK); printf("[iş %d] #%ld arka planda\n", num, pid); color(RENK_NORMAL); }
         return true;
     }
     long code = wait_pid(pid, true);
