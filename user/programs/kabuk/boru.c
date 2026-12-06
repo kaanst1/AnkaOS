@@ -2,7 +2,7 @@
 #include "kabuk.h"
 
 // ---- boru hatları: a | b | c > dosya ---------------------------------------------
-// İlk aşama kabuk/çekirdek komutu ya da program olabilir; sonrakiler /bin programları olmalı.
+// İlk aşama kabuk/çekirdek komutu, fonksiyon ya da program olabilir; sonrakiler program ya da fonksiyon.
 // "> dosya" boru hattının sonuna 'yaz dosya' programı eklenerek yapılır.
 
 #define MAX_STAGES 6
@@ -57,7 +57,11 @@ void run_pipeline(char **tok, int ntok) {
     }
 
     char paths[MAX_STAGES + 1][300];
-    bool internal0 = !program_path(stage_argv[0][0], paths[0], sizeof paths[0]);
+    // Fonksiyonlar: ilk aşamada bu kabukta (kabuk komutları gibi); sonraki aşamalarda ve arka planda
+    // tanımları taşıyan geçici betikle ayrı bir kabuk sürecinde
+    bool func[MAX_STAGES + 1] = { false };
+    for (int i = 0; i < n; i++) func[i] = stage_argv[i] != yaz_argv && is_func(stage_argv[i][0]);
+    bool internal0 = func[0] ? !bg : !program_path(stage_argv[0][0], paths[0], sizeof paths[0]);
     for (int i = 0; i < n; i++)
         if (stage_argc[i] > MAX_ARGS) {
             eprintf("kabuk: %s: çok fazla argüman: %d (en fazla %d; boşluklu metni tırnak içine alın)\n",
@@ -66,7 +70,7 @@ void run_pipeline(char **tok, int ntok) {
             return;
         }
     for (int i = 1; i < n; i++) {
-        if (!program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
+        if (!func[i] && !program_path(stage_argv[i][0], paths[i], sizeof paths[i])) {
             color(RENK_KIRMIZI);
             printf("'%s' bir program değil: borunun ikinci ve sonraki aşamaları program olmalı\n", stage_argv[i][0]);
             color(RENK_NORMAL);
@@ -102,8 +106,24 @@ void run_pipeline(char **tok, int ntok) {
         // spawn argümanları kendi dizisi olsun (stage_argv tok'un içini gösteriyor; uzunluk kadar kopya)
         char *args[MAX_ARGS + 2];
         const char *xpath;
-        int ac = exec_argv(paths[i], stage_argv[i], stage_argc[i], args, &xpath);
+        int ac;
+        char script[64];
+        if (func[i]) {
+            // kabuk <betik> $1 $2 ...: grup ({ }) içindeki $1 dıştaki kabuğunkidir
+            if (!program_path("kabuk", paths[i], sizeof paths[i]) || !func_script(stage_argc[i], stage_argv[i], script, sizeof script)) {
+                eprintf("kabuk: %s: alt kabuk hazırlanamadı\n", stage_argv[i][0]);
+                pids[i] = -1;
+                continue;
+            }
+            args[0] = "kabuk";
+            args[1] = script;
+            ac = 2;
+            for (int k = 1; k < posc && ac < MAX_ARGS; k++) args[ac++] = posv[k];
+            args[ac] = NULL;
+            xpath = paths[i];
+        } else ac = exec_argv(paths[i], stage_argv[i], stage_argc[i], args, &xpath);
         pids[i] = ac < 0 ? -1 : spawn_io(xpath, args, ac, in, out);
+        if (pids[i] < 0 && func[i]) unlink(script, false);
         if (pids[i] < 0 && ac >= 0) error(stage_argv[i][0], "başlatılamadı", pids[i]);
         else alive++;
     }
@@ -112,10 +132,15 @@ void run_pipeline(char **tok, int ntok) {
         close(pipes[i][0]);
         if (!(internal0 && i == 0)) close(pipes[i][1]);
     }
+    // İlk aşama bu kabukta çalışınca tokbuf ezilebilir: sonra gereken adları önceden al
+    char first_name[32], last_name[32];
+    snprintf(first_name, sizeof first_name, "%s", stage_argv[0][0]);
+    snprintf(last_name, sizeof last_name, "%s", stage_argv[n - 1][0]);
     if (internal0) {
         int out = n > 1 ? pipes[0][1] : -1;
         int prev_out = out >= 0 ? set_stdout(out) : -100;
-        if (!run_internal(stage_argc[0], stage_argv[0])) {
+        if (func[0]) call_func(stage_argc[0], stage_argv[0]);
+        else if (!run_internal(stage_argc[0], stage_argv[0])) {
             last_status = 127;
             color(RENK_KIRMIZI); eprintf("Bilinmeyen komut: %s\n", stage_argv[0][0]); color(RENK_NORMAL);
         }
@@ -136,7 +161,7 @@ void run_pipeline(char **tok, int ntok) {
         if (err_pid > 0 && err_pid != main_pid && nrest < JOB_PIDS) rest[nrest++] = err_pid;
         if (main_pid <= 0) { last_status = internal0 ? last_status : 126; return; }
         char name[32];
-        snprintf(name, sizeof name, "%s%s", stage_argv[0][0], n > 1 ? " | ..." : "");
+        snprintf(name, sizeof name, "%s%s", first_name, n > 1 ? " | ..." : "");
         last_bg_pid = main_pid;
         last_status = 0;
         int num = add_job(main_pid, rest, nrest, name);
@@ -169,7 +194,7 @@ void run_pipeline(char **tok, int ntok) {
     last_status = interrupted ? 130 : last;
     if (interrupted) aborted = true;
     if (last != 0 && last != 141 && !interrupted && !(internal0 && n == 1)) {   // kabuk komutu hatasını zaten yazdı
-        color(RENK_SOLUK); eprintf("[%s çıkış kodu %d]\n", stage_argv[n - 1][0], last); color(RENK_NORMAL);
+        color(RENK_SOLUK); eprintf("[%s çıkış kodu %d]\n", last_name, last); color(RENK_NORMAL);
     }
 }
 

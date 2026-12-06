@@ -61,7 +61,10 @@ sadece o komuta verir; `ortam` programı listeler.
 `shift`, `exit n`, `source dosya`, `kabuk -c 'komut'`, `a & b` (a arka planda), `$!` ve `wait [no]`. Tırnaksız değişkenler boşluktan kelimelere bölünür.
 **Fonksiyonlar:** `selam() { echo merhaba $1; }` (ya da `function selam { …; }`), `selam dünya`; içinde `$1 $# $@`,
 `return n`, `local AD=değer` (fonksiyon bitince eski değer döner), özyineleme (en fazla 32 derinlik). `set` tanımlıları
-listeler, `unset -f ad` siler. Fonksiyonlar boru hattında ve arka planda (`&`) çalıştırılamaz.
+listeler, `unset -f ad` siler. Boru hattında (`echo abc | f | say`) ve arka planda (`f &`) da çalışır: ilk aşamadaysa
+bu kabukta, değilse tanımları ve değişkenleri taşıyan ayrı bir kabuk sürecinde.
+**Grup:** `{ echo a; echo b; } | say`, `{ …; } > dosya`, `{ …; } &` — komutlar bu kabukta çalışır (değişkenler kalır).
+Grup ifadenin başında olmalı (`echo x | { …; }` desteklenmiyor).
 **case:** `case $dosya in *.txt) …;; [0-9]*|-h) …;; *) …;; esac` (desenler: `*`, `?`, `[a-z]`, `[!x]`, `|` ile seçenek).
 **Çok satırlı giriş:** terminalde yarım kalan komut (açık `if/for/while/case/{`, kapanmamış tırnak, sonda `|`, `&&`,
 `||` ya da `\`) `> ` istemiyle devam eder; Ctrl+C vazgeçer. Geçmişe tek satır hâli yazılır (yukarı ok / Ctrl+R ile

@@ -589,7 +589,7 @@ def betik(t):
 
 @test
 def fonksiyon(t):
-    """Fonksiyonlar, case ve çok satırlı giriş: return, local, özyineleme; desenler; "> " devam istemi."""
+    """Fonksiyonlar, case ve çok satırlı giriş: return, local, özyineleme, boru hattı, { }; desenler; "> " devam istemi."""
     vm = t.vm()
     vm.boot()
     def out(cmd):
@@ -607,7 +607,18 @@ def fonksiyon(t):
     expect(out("d() { x=$(return 5; echo iç); echo dış[$x]; }; d") == "dış[]", "$( ) içindeki return dış fonksiyonu bitirmez")
     expect(out("function yaz2 { echo [$@]; }; yaz2 a b c") == "[a b c]", "function ad { }")
     expect_in("yaz2() { echo [$@]; }", vm.run("set"))
-    expect_in("boru hattında", vm.run("selam | say"))
+    # Boru hattında ve arka planda fonksiyonlar, { } grupları
+    expect(out("selam a b | say").startswith("1 satır, 3 kelime"), "fonksiyon boru hattının ilk aşaması")
+    expect(out("bh() { buyuk; }; echo abc | bh") == "ABC", "fonksiyon sonraki aşamada (alt kabuk, stdin)")
+    expect(out("""ek=!; son() { echo $1$ek; }; echo x | son "a'b c" | buyuk""") == "A'B C!", "alt kabuk değişkenleri ve tırnaklı argüman")
+    expect(out("bgf() { echo arka > /tmp/bg.txt; }; bgf & wait; cat /tmp/bg.txt").endswith("arka"), "fonksiyon arka planda")
+    expect(out("{ echo a; echo b; } | say").startswith("2 satır"), "{ } | program")
+    expect(out("{ echo x; echo y; } > /tmp/g.txt; cat /tmp/g.txt") == "x\ny", "{ } > dosya")
+    expect(out("{ gv=1; }; echo $gv") == "1", "{ } bu kabukta çalışır")
+    expect(out("gf() { { echo arg:$1; } | buyuk; }; gf abc") == "ARG:ABC", "grup dış fonksiyonun $1'ini görür")
+    expect("arg2:q" in out("gf2() { { echo arg2:$1; } & wait; }; gf2 q").split("\n"), "alt kabuktaki (&) grup $1'i görür")
+    expect(out("rf() { { return 4; }; echo hayır; }; rf; echo $?") == "4", "grup içindeki return")
+    expect(".kabuk_" not in vm.run("ls /tmp"), "alt kabuk betikleri silinmedi")
     expect_in("sadece fonksiyon içinde", vm.run("return 1"))
     expect_in("'}' eksik", vm.run("kabuk -c 'k() { echo a'"))
     vm.run("unset -f selam")

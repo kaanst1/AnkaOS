@@ -42,10 +42,7 @@ static bool run_segment(const char *seg) {
     bool piped = false, keep = true;
     for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
     nest++;
-    if (is_func(cmd[0]) && (piped || cmd[cmdc - 1] == op_bg)) {
-        eprintf("kabuk: %s: fonksiyonlar boru hattında ya da arka planda çalıştırılamaz\n", cmd[0]);
-        last_status = 2;
-    }
+    if (is_func(cmd[0]) && cmd[cmdc - 1] == op_bg) run_pipeline(cmd, cmdc);   // arka planda: alt kabukta
     else if (!piped && call_func(cmdc, cmd)) {}
     else if (piped) run_pipeline(cmd, cmdc);
     else if (cmdc > MAX_ARGS) {         // sessizce kesmek yerine hata (kernel en fazla MAX_ARGS alır)
@@ -205,6 +202,13 @@ static void st_add(struct stmts *st, const char *s, size_t n) {
             }
         }
         st_push(st, c);
+        return;
+    }
+    // "{ komut" (grup) -> "{" + "komut"
+    if (c[0] == '{' && (c[1] == ' ' || c[1] == '\t')) {
+        st_add(st, c, 1);
+        st_add(st, c + 1, strlen(c + 1));
+        free(c);
         return;
     }
     // "ad() { komut" -> "ad() {" + "komut"
@@ -422,6 +426,13 @@ static int exec_block(char **v, int from, int to);
 bool call_func(int argc, char **argv) {
     struct kfunc *f = find_func(argv[0]);
     if (!f) return false;
+    if (!strncmp(f->name, "_grup", 5)) {      // { ...; }: şeffaf (argümanlar, return, local dıştakinin)
+        f->busy++;
+        last_status = 0;
+        exec_block(f->body, 0, f->n);
+        f->busy--;
+        return true;
+    }
     if (func_depth >= FUNC_DEPTH) { eprintf("kabuk: %s: fonksiyonlar çok derin (en fazla %d)\n", f->name, FUNC_DEPTH); last_status = 2; return true; }
     // Argümanlar tokbuf'ta; gövde onu ezer: kopyala
     char **args = malloc((size_t)(argc + 1) * sizeof *args);
@@ -457,6 +468,50 @@ bool call_func(int argc, char **argv) {
     for (int i = 1; i < na; i++) free(args[i]);
     free(args);
     return true;
+}
+
+// Fonksiyonu ayrı bir kabuk sürecinde çalıştırmak için (boru hattının sonraki aşamaları, arka plan):
+// tüm fonksiyon tanımlarını, dışa aktarılmamış kabuk değişkenlerini ve çağrıyı içeren geçici bir betik
+// yazar; betik ilk iş kendini siler. path: betiğin yolu. false: yazılamadı.
+static void put_quoted(char **w, char *end, const char *v) {
+    char *p = *w;
+    if (p < end) *p++ = '\'';
+    for (; *v && p + 5 < end; v++) {
+        if (*v == '\'') { memcpy(p, "'\\''", 4); p += 4; }       // ' -> '\''
+        else *p++ = *v;
+    }
+    if (p < end) *p++ = '\'';
+    *w = p;
+}
+
+bool func_script(int argc, char **argv, char *path, size_t psz) {
+    static int serial;
+    snprintf(path, psz, "/tmp/.kabuk_%ld_f%d.sh", getpid(), ++serial);
+    size_t cap = 1024;
+    for (int i = 0; i < nfuncs; i++) for (int k = 0; k < funcs[i].n; k++) cap += strlen(funcs[i].body[k]) + 2;
+    for (int i = 0; i < nvars; i++) cap += strlen(vars[i].name) + strlen(vars[i].value) * 4 + 8;
+    for (int i = 0; i < nfuncs; i++) cap += strlen(funcs[i].name) + 16;
+    for (int i = 0; i < argc; i++) cap += strlen(argv[i]) * 4 + 4;
+    char *b = malloc(cap), *w = b, *end = b + cap;
+    if (!b) return false;
+    w += snprintf(w, (size_t)(end - w), "rm %s\n", path);
+    for (int i = 0; i < nvars; i++) {
+        if (getenv(vars[i].name)) continue;                 // ortamdakiler zaten geçer
+        w += snprintf(w, (size_t)(end - w), "%s=", vars[i].name);
+        put_quoted(&w, end, vars[i].value);
+        *w++ = '\n';
+    }
+    for (int i = 0; i < nfuncs; i++) {
+        w += snprintf(w, (size_t)(end - w), "%s() {\n", funcs[i].name);
+        for (int k = 0; k < funcs[i].n; k++) w += snprintf(w, (size_t)(end - w), "%s\n", funcs[i].body[k]);
+        w += snprintf(w, (size_t)(end - w), "}\n");
+    }
+    w += snprintf(w, (size_t)(end - w), "%s", argv[0]);
+    for (int i = 1; i < argc; i++) { *w++ = ' '; put_quoted(&w, end, argv[i]); }
+    *w++ = '\n';
+    long r = file_write(path, b, (size_t)(w - b), false);
+    free(b);
+    return r >= 0;
 }
 
 // ---- case: kabuk desenleri (* ? [a-z] [!x]) -----------------------------------------
@@ -553,6 +608,28 @@ static int exec_block(char **v, int from, int to) {
             int e = find_kw(v, b, to, "}", NULL);
             if (e < 0) return syntax("fonksiyon için '}' eksik");
             last_status = define_func(fname, v + b, e - b) ? 0 : 1;
+            i = e + 1;
+            continue;
+        }
+        // { komutlar; } [| ... > dosya]: isimsiz fonksiyon olarak tanımlanıp '}' satırındaki
+        // yönlendirmelerle çağrılır (bu kabukta; boru hattındaysa ilk aşama da bu kabukta çalışır)
+        if (is_kw(s, "{")) {
+            int e = find_kw(v, i + 1, to, "}", NULL);
+            if (e < 0) return syntax("'{' için '}' eksik");
+            static int group_serial;
+            char gname[32], *call;
+            snprintf(gname, sizeof gname, "_grup%d", ++group_serial);
+            const char *rest = after_kw(v[e]);
+            if (!(call = malloc(strlen(gname) + strlen(rest) + 2))) return FLOW_EXIT;
+            snprintf(call, strlen(gname) + strlen(rest) + 2, "%s %s", gname, rest);
+            int r = FLOW_NEXT;
+            if (define_func(gname, v + i + 1, e - i - 1)) {
+                r = run_simple(call);                 // grup içindeki return dış fonksiyondan döner
+                unset_func(gname);
+            }
+            free(call);
+            group_serial--;
+            if (r) return r;
             i = e + 1;
             continue;
         }

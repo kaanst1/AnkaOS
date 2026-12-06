@@ -177,6 +177,8 @@ struct task *process_spawn(const char *path, int argc, char **argv, void *cwd,
     t->brk_start = t->brk_end = (image_end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     // Standart giriş/çıkış: ebeveynin verdiği pipe uçları (çocuk çalışmaya başlamadan önce)
     if (io_from && in_h >= 0) t->stdin_h = handle_dup_to(io_from, in_h, t);
+    // Giriş verilmediyse ebeveynin girişini devralır (boru hattındaki betik/alt kabuğun programları)
+    else if (io_from && io_from->stdin_h >= 0) t->stdin_h = handle_dup_to(io_from, io_from->stdin_h, t);
     if (io_from && out_h >= 0) t->stdout_h = handle_dup_to(io_from, out_h, t);
     // Çıktı verilmediyse ebeveynin çıktısını devralır (kabuk $(komut) ya da yönlendirilmiş betik içinden)
     else if (io_from && io_from->stdout_h >= 0) t->stdout_h = handle_dup_to(io_from, io_from->stdout_h, t);

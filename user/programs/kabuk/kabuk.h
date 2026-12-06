@@ -93,6 +93,8 @@ int run_file(const char *path);                              // source / betik d
 extern bool returning;                                       // return: fonksiyon gövdesi biter
 bool is_func(const char *name);
 bool call_func(int argc, char **argv);                       // argv[0] fonksiyonsa çalıştırır
+// Fonksiyonu alt kabukta çalıştıracak, kendini silen geçici betik (tanımlar + değişkenler + çağrı)
+bool func_script(int argc, char **argv, char *path, size_t psz);
 bool unset_func(const char *name);
 void list_funcs(void);                                       // set: tanımlı fonksiyonlar
 int cmd_return(int argc, char **argv);                       // çıkış kodu
