@@ -33,6 +33,9 @@ struct task {
     int pin;                        // 0: herhangi, n: sadece n-1 numaralı işlemcide çalışır
     volatile int running_on;        // 0: çalışmıyor, n: n-1 numaralı işlemcide çalışıyor
     int last_cpu;
+    // Hata ayıklama (Ctrl+\ ile seri porta görev dökümü): şu an içinde olunan sistem çağrısı
+    int sc_num;                     // 0: yok, n: n-1 numaralı çağrı
+    uint64_t sc_arg;                // ilk argümanı
     struct task *next;              // dairesel görev listesi
 };
 
@@ -89,6 +92,7 @@ struct task_info {
     bool is_user;
 };
 int sched_list(struct task_info *out, int max);
+void sched_debug_dump(void);        // tüm görevleri seri porta yazar (kilitsiz; Ctrl+\ ile)
 uint64_t sched_switch_count(void);
 // Herhangi bir görevin çalışma dizini pred'i sağlıyor mu?
 bool sched_any_cwd(bool (*pred)(void *cwd, void *ctx), void *ctx);

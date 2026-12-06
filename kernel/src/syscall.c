@@ -409,6 +409,8 @@ struct anka_netinfo {
     uint8_t up, configured, mac[6];
     uint32_t ip, mask, gateway, dns;
     uint64_t rx_packets, tx_packets;
+    uint64_t rx_bytes, tx_bytes, rx_dropped;
+    char nic_name[32];                  // "" = ağ kartı yok
 };
 
 static int64_t sys_lookup(uint64_t uhost, uint64_t uip) {
@@ -587,6 +589,9 @@ static int64_t sys_netinfo(uint64_t u) {
     for (int i = 0; i < 6; i++) n->mac[i] = net_cfg.mac[i];
     n->ip = net_cfg.ip; n->mask = net_cfg.mask; n->gateway = net_cfg.gateway; n->dns = net_cfg.dns;
     n->rx_packets = net_cfg.rx_packets; n->tx_packets = net_cfg.tx_packets;
+    n->rx_bytes = net_cfg.rx_bytes; n->tx_bytes = net_cfg.tx_bytes; n->rx_dropped = net_cfg.rx_dropped;
+    for (size_t i = 0; i < sizeof n->nic_name; i++) n->nic_name[i] = i < sizeof net_cfg.nic_name - 1 ? net_cfg.nic_name[i] : 0;
+    n->nic_name[sizeof n->nic_name - 1] = 0;
     return 0;
 }
 
@@ -734,6 +739,9 @@ void syscall_dispatch(struct interrupt_frame *f) {
     // Sistem çağrısı sırasında kesmeler açık olsun: uzun işlerde (dosya, uyku) sistem akmaya devam etsin
     __asm__ volatile ("sti");
     int64_t r;
+    struct task *self = task_current();
+    self->sc_num = (int)f->rax + 1;
+    self->sc_arg = f->rdi;
     switch (f->rax) {
     case SYS_EXIT:       process_exit((int)f->rdi);
     case SYS_WRITE:      r = sys_write(f->rdi, f->rsi, f->rdx); break;
@@ -783,6 +791,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     default:             r = EINVAL; break;
     }
     __asm__ volatile ("cli");
+    self->sc_num = 0;
     f->rax = (uint64_t)r;
     check_killed();
 }

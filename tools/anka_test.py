@@ -150,8 +150,26 @@ class VM:
                     return m.start()
             self.check_alive(t)
             if time.time() > end:
-                raise TestFail(f"beklenen çıktı gelmedi ({timeout} sn): {pattern if isinstance(pattern, str) else pattern.pattern!r}")
+                raise TestFail(f"beklenen çıktı gelmedi ({timeout} sn): {pattern if isinstance(pattern, str) else pattern.pattern!r}"
+                               + self.hang_dump())
             time.sleep(0.05)
+
+    def hang_dump(self):
+        """Takılmada (bir kez): kernel'in görev dökümü (seri Ctrl+\\: görev, durum, içindeki sistem çağrısı)
+        ve ekran görüntüsü. Döküm vm.log'a da düşer."""
+        if getattr(self, "_dumped", False) or self.proc.poll() is not None:
+            return ""
+        self._dumped = True
+        try:
+            n0 = len(self.text())
+            self.ser.sendall(b"\x1c")
+            time.sleep(1.0)
+            self.screenshot("zaman_asimi")
+            d = self.text()[n0:]
+            i = d.find("--- gorev dokumu")
+            return "\n" + d[i:i + 3000] if i >= 0 else ""
+        except OSError:
+            return ""
 
     def check_alive(self, t=None):
         t = self.text() if t is None else t
@@ -702,7 +720,8 @@ def dayaniklilik(t):
                 vm.run("rm /sistem/zamanla.log 2> /tmp/x")
                 samples.append({k: int(v) for k, v in (kv.split("=") for kv in vm.run("mem ham").split())})
                 time.sleep(0.35)
-            return min(samples, key=lambda m: (m["gorev"], m["sayfa"]))
+            # (diske görüntü yazan sync görevi de yazarken ~80 KiB tampon tutar: en küçük heap)
+            return min(samples, key=lambda m: (m["gorev"], m["sayfa"], m["heap"]))
 
         def rounds(n):
             t0 = time.time()
@@ -923,7 +942,7 @@ def zamanlayici(t):
 
 @test
 def ayarlar(t):
-    """Ayarlar: ayar komutu, doğrulama, elle bozulmuş dosya, elektrik kesintisinden sonra korunma."""
+    """Ayarlar: ayar komutu, doğrulama, elle bozulmuş dosya, elektrik kesintisi; Ağ sayfasında Mark adresi ve bağlantı."""
     disk = blank_disk(t.path("disk.img"), 64)
     vm = t.vm(ahci=disk, sound=t.path("ses.wav"))
     vm.boot()
@@ -956,6 +975,39 @@ def ayarlar(t):
     out = vm.run("ayar")
     expect_in("duvar      gece", out)
     expect_in("ses        80", out)
+    # Ayarlar > Ağ: geçersiz adres reddedilir; geçerli adres kaydedilir (anahtar satırı korunur),
+    # "Bağlan" (Ctrl+T) o adrese HTTP isteği yollar
+    reqs = []
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    def serve():
+        try:
+            while True:
+                c, _ = srv.accept()
+                reqs.append(c.recv(1000).decode(errors="replace"))
+                c.sendall(b"HTTP/1.0 404 Not Found\r\n\r\n")
+                c.close()
+        except OSError:
+            pass
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        vm.run("echo anahtar=gizli123 > /ev/mark.conf")
+        start = len(vm.text())
+        vm.send("ayarlar ag\r")
+        time.sleep(1.5)
+        for k in ["\b" * 20, "abc:99999\r", "\b" * 20, f"10.0.2.2:{srv.getsockname()[1]}\r", "\x14"]:
+            vm.send(k)
+            time.sleep(0.4)
+        time.sleep(1.5)
+        vm.send("\x1b")
+        vm.wait_for(PROMPT_RE, 20, start)
+        conf = vm.run("cat /ev/mark.conf")
+        expect(f"adres=10.0.2.2:{srv.getsockname()[1]}" in conf and "anahtar=gizli123" in conf
+               and "99999" not in conf, f"mark.conf:\n{conf}")
+        expect(any("User-Agent: AnkaOS-Ayarlar" in r for r in reqs), f"Mark'a istek gelmedi: {reqs}")
+    finally:
+        srv.close()
 
 
 @test

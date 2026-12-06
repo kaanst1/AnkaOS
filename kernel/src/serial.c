@@ -4,6 +4,7 @@
 #include "irq.h"
 #include "keyboard.h"
 #include "timer.h"
+#include "sched.h"
 
 #define COM1 0x3F8
 #define COM2 0x2F8
@@ -84,6 +85,7 @@ static int esc_num;
 static void serial_key(uint32_t c) { keyboard_inject_char(c); }
 
 static void serial_byte(uint8_t b) {
+    if (b == 0x1C) { sched_debug_dump(); return; }     // Ctrl+\ tuşu: görev dökümü (takılma ayıklaması)
     if (esc_state == 1) {
         if (b == '[' || b == 'O') { esc_state = 2; esc_num = 0; return; }
         esc_state = 0;

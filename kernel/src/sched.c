@@ -16,6 +16,7 @@
 #include "timer.h"
 #include "mm.h"
 #include "kprintf.h"
+#include "serial.h"
 #include "gdt.h"
 #include "idt.h"
 #include "smp.h"
@@ -382,6 +383,36 @@ int sched_list(struct task_info *out, int max) {
     } while (t != &boot_task);
     irq_restore(f);
     return n;
+}
+
+// Takılma ayıklaması için: görev listesini doğrudan seri porta yazar (kilit almaz, kesme içinden
+// çağrılabilir; liste o anda değişiyorsa çıktı tutarsız olabilir). sc = içinde olunan sistem çağrısı.
+void sched_debug_dump(void) {
+    static const char *st[] = { "hazir", "calisiyor", "uyuyor", "olu", "askida" };
+    serial_write("\n--- gorev dokumu (tick ");
+    serial_write_dec(timer_ticks());
+    serial_write(") ---\n");
+    struct task *t = &boot_task;
+    int guard = 0;
+    do {
+        serial_write("  #"); serial_write_dec(t->id);
+        serial_write(" "); serial_write(t->name);
+        serial_write(" "); serial_write(t->state <= TASK_SUSPENDED ? st[t->state] : "?");
+        if (t->state == TASK_SLEEPING) { serial_write(" uyanis="); serial_write_dec(t->wake_tick); }
+        if (t->running_on) { serial_write(" cpu="); serial_write_dec((uint64_t)t->running_on - 1); }
+        if (t->kill_requested) serial_write(" OLDUR");
+        if (t->sc_num) {
+            serial_write(" sc="); serial_write_dec((uint64_t)t->sc_num - 1);
+            serial_write(" arg="); serial_write_dec(t->sc_arg);
+        }
+        if (t->is_user) {
+            serial_write(" in="); serial_write_dec((uint64_t)(int64_t)t->stdin_h + 1);
+            serial_write(" out="); serial_write_dec((uint64_t)(int64_t)t->stdout_h + 1);
+        }
+        serial_write("\n");
+        t = t->next;
+    } while (t != &boot_task && ++guard < 512);
+    serial_write("--- son ---\n");
 }
 
 bool sched_any_cwd(bool (*pred)(void *cwd, void *ctx), void *ctx) {

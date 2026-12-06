@@ -140,6 +140,8 @@ struct anka_netinfo {
     uint8_t up, configured, mac[6];
     uint32_t ip, mask, gateway, dns;     // ağ bayt sırası (ip & 0xFF = ilk oktet)
     uint64_t rx_packets, tx_packets;
+    uint64_t rx_bytes, tx_bytes, rx_dropped;
+    char nic_name[32];                  // ağ kartı modeli; "" = ağ kartı yok
 };
 
 #define E_BORU -32      // pipe'ın okuyanı kalmadı

@@ -1,11 +1,14 @@
-// Ayarlar: iki sayfa.
+// Ayarlar: üç sayfa.
 //   Genel: duvar kağıdı, ses seviyesi, klavye düzeni, saat farkı, saniye gösterimi. Her değişiklik
 //     hemen uygulanır ve /sistem/ayarlar.txt'ye kaydedilir (kernel: SYS_SETTING). Terminalden: ayar
 //   Zamanlanmış görevler: zamanla görevlerini listeler (sonraki çalışma), açar/kapatır, siler, ekler.
 //     Dosya /sistem/zamanla.txt; servis değişikliği kendisi fark eder. Terminalden: zamanla
-// Fare ile kullanılır; Esc kapatır. "ayarlar gorevler" doğrudan ikinci sayfayı açar.
+//   Ağ: ağ kartı, IPv4 (DHCP), trafik, internet denemesi; Mark adresi (/ev/mark.conf) ve bağlantı denemesi.
+//     API anahtarı burada gösterilmez ve değiştirilmez (dosyadaki diğer satırlar korunur).
+// Fare ile kullanılır; Esc kapatır. "ayarlar gorevler" / "ayarlar ag" doğrudan o sayfayı açar.
 // Görevler sayfasında klavye: yazılanlar seçili alana, Tab alan değiştirir, Enter ekler,
 // yukarı/aşağı görev seçer, Delete seçili görevi siler (iki kez), Ctrl+K açar/kapatır.
+// Ağ sayfasında: yazılanlar Mark adresine, Enter kaydeder, Ctrl+T Mark'ı, Ctrl+I interneti dener.
 #include "anka.h"
 #include "zamanlama.h"
 
@@ -36,7 +39,17 @@ static char wall[24], keyb[24], secs[24];
 static int volume, offset_min;          // offset: dakika
 static bool dragging;
 static char status[128];
-static int page;                        // 0 genel, 1 zamanlanmış görevler
+static int page;                        // 0 genel, 1 zamanlanmış görevler, 2 ağ
+static const struct { const char *label; int x, w; } tabs[] = {
+    { "Genel", W - 20 - 300, 90 }, { "Görevler", W - 20 - 200, 110 }, { "Ağ", W - 20 - 80, 80 },
+};
+#define NTABS 3
+
+// Ağ sayfası
+#define MARK_CONF "/ev/mark.conf"
+static char f_mark[80];                 // düzenlenen adres (host:port)
+static bool mark_key, mark_custom;      // dosyada anahtar / adres satırı var mı
+static char net_result[128], mark_result[128];
 
 // Görevler sayfası
 static struct zgorev gorev[ZG_MAX];
@@ -60,8 +73,6 @@ static char son_calisma[160];
 #define OFF_Y 340
 #define SEC_Y 384
 #define TAB_Y 12
-#define TAB1_X (W - 20 - 250)
-#define TAB2_X (W - 20 - 140)
 #define ROW_Y0 88
 #define ROW_H 44
 #define NROWS 5
@@ -319,16 +330,220 @@ static void draw_tasks(void) {
     cv_text(&cv, lw, FORM_Y + 58, t, C_DIM, 1);
 }
 
+// ---- ağ ------------------------------------------------------------------------------
+
+static void draw(void);
+
+static void ip_str(uint32_t ip, char *b, size_t n) {
+    snprintf(b, n, "%u.%u.%u.%u", ip & 0xFF, ip >> 8 & 0xFF, ip >> 16 & 0xFF, ip >> 24);
+}
+
+// /ev/mark.conf: adres= ve anahtar= satırları (anahtarın kendisi okunmaz, sadece var mı)
+static void load_mark(void) {
+    char b[512];
+    long n = file_read(MARK_CONF, b, sizeof b - 1);
+    mark_key = mark_custom = false;
+    f_mark[0] = 0;
+    if (n <= 0) { snprintf(f_mark, sizeof f_mark, "10.0.2.2:8000"); return; }
+    b[n] = 0;
+    for (char *l = b; *l; ) {
+        char *e = strchr(l, '\n');
+        if (e) *e = 0;
+        size_t len = strlen(l);
+        if (len && l[len - 1] == '\r') l[len - 1] = 0;
+        if (!strncmp(l, "adres=", 6)) { snprintf(f_mark, sizeof f_mark, "%s", l + 6); mark_custom = true; }
+        if (!strncmp(l, "anahtar=", 8) && l[8]) mark_key = true;
+        l = e ? e + 1 : l + len;
+    }
+    if (!mark_custom) snprintf(f_mark, sizeof f_mark, "10.0.2.2:8000");
+}
+
+// "host:port" -> parçalar; port yoksa 8000
+static bool split_addr(const char *a, char *host, size_t hn, int *port) {
+    const char *c = strchr(a, ':');
+    size_t hl = c ? (size_t)(c - a) : strlen(a);
+    if (!hl || hl >= hn) return false;
+    for (size_t i = 0; i < hl; i++) if (a[i] == ' ' || a[i] == '=' || a[i] == '/') return false;
+    memcpy(host, a, hl);
+    host[hl] = 0;
+    *port = 8000;
+    if (c) {
+        if (!c[1]) return false;
+        *port = 0;
+        for (const char *p = c + 1; *p; p++) {
+            if (*p < '0' || *p > '9' || *port > 65535) return false;
+            *port = *port * 10 + (*p - '0');
+        }
+    }
+    return *port > 0 && *port <= 65535;
+}
+
+// Adresi kaydet: dosyadaki diğer satırlar (anahtar=) olduğu gibi kalır
+static void save_mark(void) {
+    char host[64];
+    int port;
+    if (f_mark[0] && !split_addr(f_mark, host, sizeof host, &port)) {
+        snprintf(status, sizeof status, "Geçersiz adres: sunucu:port (ör. 10.0.2.2:8000)");
+        return;
+    }
+    static char in[1024], out[1100];
+    long n = file_read(MARK_CONF, in, sizeof in - 1);
+    if (n < 0) n = 0;
+    in[n] = 0;
+    size_t w = 0;
+    if (f_mark[0]) w += (size_t)snprintf(out + w, sizeof out - w, "adres=%s\n", f_mark);
+    for (char *l = in; *l; ) {
+        char *e = strchr(l, '\n');
+        if (e) *e = 0;
+        if (strncmp(l, "adres=", 6) && *l && w < sizeof out) w += (size_t)snprintf(out + w, sizeof out - w, "%s\n", l);
+        l = e ? e + 1 : l + strlen(l);
+    }
+    if (w > sizeof out) w = sizeof out;
+    if (file_write(MARK_CONF, out, w, false) < 0) { snprintf(status, sizeof status, "%s yazılamadı", MARK_CONF); return; }
+    snprintf(status, sizeof status, f_mark[0] ? "Mark adresi kaydedildi" : "Mark adresi varsayılana döndü");
+    load_mark();
+}
+
+// Sunucuya bağlanıp HTTP isteği yollar; sonucu out'a yazar ("ulaşıldı, 3 ms (HTTP 200)"). Süreyi ms döner, hata < 0.
+static long probe(const char *host, int port, char *out, size_t n) {
+    uint32_t ip;
+    uint64_t t0 = uptime_ms();
+    if (net_lookup(host, &ip) != 0) { snprintf(out, n, "%s çözülemedi", host); return -1; }
+    char ips[16];
+    ip_str(ip, ips, sizeof ips);
+    int h = tcp_connect(ip, (uint16_t)port, 2000);
+    if (h < 0) { snprintf(out, n, "%s:%d bağlantı kurulamadı", ips, port); return -1; }
+    long ms = (long)(uptime_ms() - t0);
+    char req[160];
+    int rl = snprintf(req, sizeof req, "GET / HTTP/1.0\r\nHost: %s\r\nUser-Agent: AnkaOS-Ayarlar\r\n\r\n", host);
+    char resp[64] = "";
+    long got = 0;
+    if (tcp_send(h, req, (size_t)rl) == rl) {
+        uint64_t end = uptime_ms() + 2000;
+        while (got < (long)sizeof resp - 1 && uptime_ms() < end && !strchr(resp, '\n')) {
+            long k = tcp_recv(h, resp + got, sizeof resp - 1 - (size_t)got, 500);
+            if (k <= 0 && k != -2) break;
+            if (k > 0) { got += k; resp[got] = 0; }
+        }
+    }
+    close(h);
+    char *nl = strchr(resp, '\r');
+    if (!nl) nl = strchr(resp, '\n');
+    if (nl) *nl = 0;
+    const char *code = !strncmp(resp, "HTTP/", 5) && strchr(resp, ' ') ? strchr(resp, ' ') + 1 : NULL;
+    char c3[4] = "";
+    if (code) { memcpy(c3, code, 3); c3[3] = 0; }
+    if (code) snprintf(out, n, "ulaşıldı, %ld ms (HTTP %s)", ms, c3);
+    else snprintf(out, n, "bağlandı, %ld ms (HTTP cevabı yok)", ms);
+    return ms;
+}
+
+static void test_internet(void) {
+    snprintf(net_result, sizeof net_result, "deneniyor...");
+    draw();
+    char tmp[128];
+    if (probe("example.com", 80, tmp, sizeof tmp) >= 0) snprintf(net_result, sizeof net_result, "example.com %s", tmp);
+    else snprintf(net_result, sizeof net_result, "%s", tmp);
+}
+
+static void test_mark(void) {
+    char host[64];
+    int port;
+    if (!split_addr(f_mark, host, sizeof host, &port)) { snprintf(mark_result, sizeof mark_result, "Geçersiz adres"); return; }
+    snprintf(mark_result, sizeof mark_result, "deneniyor...");
+    draw();
+    char tmp[128];
+    long r = probe(host, port, tmp, sizeof tmp);
+    if (r >= 0) snprintf(mark_result, sizeof mark_result, "Mark (%s:%d) %s", host, port, tmp);
+    else snprintf(mark_result, sizeof mark_result, "%s", tmp);
+    if (r < 0 && !strcmp(host, "10.0.2.2"))
+        snprintf(mark_result + strlen(mark_result), sizeof mark_result - strlen(mark_result), " (Mac'te Mark çalışıyor mu?)");
+}
+
+#define NET_COL 150
+#define INET_BTN_Y 300
+#define MARK_Y 372
+
+static void row(int y, const char *label, const char *value) {
+    cv_text(&cv, 36, y, label, C_DIM, 1);
+    cv_text(&cv, NET_COL, y, value, C_TEXT, 1);
+}
+
+static void draw_net(void) {
+    struct anka_netinfo ni;
+    netinfo(&ni);
+    char b[128], a[16], m[16];
+    section(58, "Ağ kartı");
+    if (!ni.nic_name[0]) row(80, "model", "ağ kartı yok");
+    else {
+        snprintf(b, sizeof b, "%s, bağlantı %s", ni.nic_name, ni.up ? "var" : "yok");
+        row(80, "model", b);
+        snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", ni.mac[0], ni.mac[1], ni.mac[2], ni.mac[3], ni.mac[4], ni.mac[5]);
+        row(100, "MAC", b);
+    }
+    section(130, "IPv4 (DHCP)");
+    if (ni.configured) {
+        ip_str(ni.ip, a, sizeof a);
+        ip_str(ni.mask, m, sizeof m);
+        snprintf(b, sizeof b, "%s / %s", a, m);
+        row(152, "adres", b);
+        ip_str(ni.gateway, a, sizeof a);
+        row(172, "ağ geçidi", a);
+        ip_str(ni.dns, a, sizeof a);
+        row(192, "DNS", a);
+    } else row(152, "adres", "yapılandırılmamış (terminalde: ag yenile)");
+    section(222, "Trafik");
+    snprintf(b, sizeof b, "%lu paket (%lu KiB)", ni.rx_packets, ni.rx_bytes >> 10);
+    row(244, "alınan", b);
+    snprintf(b, sizeof b, "%lu paket (%lu KiB), düşürülen %lu", ni.tx_packets, ni.tx_bytes >> 10, ni.rx_dropped);
+    row(264, "gönderilen", b);
+    button(20, INET_BTN_Y, 150, 28, "İnterneti dene", false);
+    fit(net_result, W - 200, b, sizeof b);
+    cv_text(&cv, 184, INET_BTN_Y + 6, b, C_DIM, 1);
+
+    section(MARK_Y - 28, "Mark (ANKA)");
+    snprintf(b, sizeof b, "API anahtarı: %s", mark_key ? "var (gösterilmez)" : "yok");
+    cv_text(&cv, W - 20 - cv_text_width(b, 1), MARK_Y - 28, b, C_DIM, 1);
+    text_field(20, MARK_Y, 300, f_mark, true, "10.0.2.2:8000");
+    button(330, MARK_Y, 90, 28, "Kaydet", false);
+    button(430, MARK_Y, 110, 28, "Bağlan", false);
+    fit(mark_result[0] ? mark_result : (mark_custom ? "adres /ev/mark.conf'tan" : "varsayılan adres (Mac'in kendisi)"),
+        W - 40, b, sizeof b);
+    cv_text(&cv, 20, MARK_Y + 38, b, C_DIM, 1);
+}
+
+static void click_net(int x, int y) {
+    if (inside(x, y, 20, INET_BTN_Y, 150, 28)) test_internet();
+    else if (inside(x, y, 330, MARK_Y, 90, 28)) save_mark();
+    else if (inside(x, y, 430, MARK_Y, 110, 28)) test_mark();
+}
+
+static void key_net(uint32_t k) {
+    if (k == '\n' || k == '\r') { save_mark(); return; }
+    if (k == 20) { test_mark(); return; }           // Ctrl+T
+    if (k == 9) { test_internet(); return; }        // Ctrl+I (= Tab)
+    size_t len = strlen(f_mark);
+    if (k == '\b') {
+        while (len > 0 && (f_mark[len - 1] & 0xC0) == 0x80) len--;
+        if (len > 0) len--;
+        f_mark[len] = 0;
+        return;
+    }
+    if (k < 32 || k >= 0xE000 || len + 4 >= sizeof f_mark) return;
+    f_mark[len + (size_t)utf8_put(f_mark + len, k)] = 0;
+}
+
 static void draw(void) {
     cv_fill(&cv, 0, 0, W, H, C_BG);
     cv_text(&cv, 20, 12, "Ayarlar", C_TEXT, 2);
-    button(TAB1_X, TAB_Y, 100, 28, "Genel", page == 0);
-    button(TAB2_X, TAB_Y, 120, 28, "Görevler", page == 1);
+    for (int i = 0; i < NTABS; i++) button(tabs[i].x, TAB_Y, tabs[i].w, 28, tabs[i].label, page == i);
     if (page == 0) draw_general();
-    else draw_tasks();
+    else if (page == 1) draw_tasks();
+    else draw_net();
     cv_fill(&cv, 0, H - 26, W, 26, C_PANEL);
     const char *hint = page == 0 ? "Değişiklikler hemen uygulanır ve kaydedilir"
-                                 : "Görevleri zamanla servisi çalıştırır; çıktılar: zamanla gunluk";
+                     : page == 1 ? "Görevleri zamanla servisi çalıştırır; çıktılar: zamanla gunluk"
+                                 : "Mark adresi /ev/mark.conf'a kaydedilir; boş bırakılırsa varsayılan";
     cv_text(&cv, 20, H - 21, status[0] ? status : hint, status[0] ? C_TEXT : C_DIM, 1);
     win_draw(win, cv.px, W, H);
 }
@@ -350,6 +565,7 @@ static void set_page(int p) {
     page = p;
     status[0] = 0;
     if (p == 1) load_tasks();
+    if (p == 2) { load_mark(); net_result[0] = mark_result[0] = 0; }
 }
 
 static void click_tasks(int x, int y) {
@@ -406,9 +622,10 @@ static void key_tasks(uint32_t k) {
 }
 
 static void click(int x, int y) {
-    if (inside(x, y, TAB1_X, TAB_Y, 100, 28)) { set_page(0); return; }
-    if (inside(x, y, TAB2_X, TAB_Y, 120, 28)) { set_page(1); return; }
+    for (int i = 0; i < NTABS; i++)
+        if (inside(x, y, tabs[i].x, TAB_Y, tabs[i].w, 28)) { set_page(i); return; }
     if (page == 1) { click_tasks(x, y); return; }
+    if (page == 2) { click_net(x, y); return; }
     for (int i = 0; i < NWALL; i++)
         if (inside(x, y, SW_X0 + i * (SW_W + SW_GAP), SW_Y, SW_W, SW_H + 24)) {
             set("duvar", walls[i].name, "Duvar kağıdı");
@@ -445,6 +662,7 @@ int main(int argc, char **argv) {
     if (win < 0 || !cv_init(&cv, W, H)) { eprintf("Pencere açılamadı\n"); return 1; }
     load();
     if (argc > 1 && (!strcmp(argv[1], "gorevler") || !strcmp(argv[1], "görevler"))) set_page(1);
+    if (argc > 1 && (!strcmp(argv[1], "ag") || !strcmp(argv[1], "ağ"))) set_page(2);
     for (int idle = 0;; ) {
         draw();
         struct win_event ev;
@@ -455,6 +673,7 @@ int main(int argc, char **argv) {
         if (ev.type == EV_CLOSE) return 0;
         if (ev.type == EV_DOWN) { status[0] = 0; click(ev.a, ev.b); }
         else if (ev.type == EV_KEY && page == 1 && ev.a != 27) { status[0] = 0; key_tasks((uint32_t)ev.a); }
+        else if (ev.type == EV_KEY && page == 2 && ev.a != 27) { status[0] = 0; key_net((uint32_t)ev.a); }
         else if (ev.type == EV_MOVE && dragging) volume = slider_value(ev.a);
         else if (ev.type == EV_UP && dragging) { dragging = false; commit_volume(); }
         else if (ev.type == EV_KEY) {

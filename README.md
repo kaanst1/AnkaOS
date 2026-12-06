@@ -109,6 +109,9 @@ Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / U�
 saniye gösterimi diske kaydedilir, yeniden açılışta korunur. **Ayarlar** uygulamasından ya da terminalden:
 `ayar` (liste), `ayar duvar gece`, `ayar saat_farki +3` (gerçek bilgisayarın saati UTC tutuyorsa). Dosya:
 `/sistem/ayarlar.txt` (elle de düzenlenebilir; geçersiz satırlar yok sayılır).
+Ayarlar'ın **Ağ** sayfası ağ kartını, DHCP adreslerini ve trafiği gösterir, "İnterneti dene" ile example.com'a
+bağlanır; Mark adresini (`/ev/mark.conf`, `adres=sunucu:port`) değiştirip "Bağlan" ile dener. API anahtarı
+burada gösterilmez, dosyadaki `anahtar=` satırı olduğu gibi korunur (`ayarlar ag` doğrudan bu sayfayı açar).
 
 **Program kurma (`kur`):** ağdan program kurar. `kur liste` paketleri gösterir, `kur yilan` kurar,
 `kur guncelle` yeni sürümleri getirir, `kur sil yilan` kaldırır. Paketler bu repodaki `paketler/` dizininden
