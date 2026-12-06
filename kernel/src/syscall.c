@@ -7,6 +7,7 @@
 #include "syscall.h"
 #include "process.h"
 #include "sched.h"
+#include "smp.h"
 #include "mm.h"
 #include "kprintf.h"
 #include "console.h"
@@ -51,6 +52,7 @@ struct anka_task {
     uint32_t state;         // 0 hazır, 1 çalışıyor, 2 uyuyor, 3 bitti, 4 askıda
     uint32_t is_user;
     uint64_t cpu_ms;
+    uint64_t mem_kb;
 };
 
 struct anka_sysinfo {
@@ -58,6 +60,7 @@ struct anka_sysinfo {
     uint64_t uptime_ms;
     uint64_t tasks;
     char version[16];
+    uint64_t cpus;
 };
 
 struct anka_time {
@@ -180,6 +183,7 @@ static int64_t sys_sysinfo(uint64_t uptr) {
     int i = 0;
     for (; v[i] && i < 15; i++) si->version[i] = v[i];
     si->version[i] = '\0';
+    si->cpus = (uint64_t)smp_cpu_count();
     return 0;
 }
 
@@ -288,6 +292,7 @@ static int64_t sys_ps(uint64_t uptr, uint64_t max) {
         out[i].state = ti[i].state;
         out[i].is_user = ti[i].is_user;
         out[i].cpu_ms = ti[i].cpu_ticks * 1000 / TIMER_HZ;
+        out[i].mem_kb = ti[i].mem_pages * 4;
     }
     return n;
 }

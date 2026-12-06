@@ -21,7 +21,7 @@ make test   # otomatik testler (~1,5 dk): açılış, kabuk, betikler, diskler, 
 `make run` ile açtığın terminal de AnkaOS'a klavye gibi bağlı: orada yazdıkların (Türkçe karakterler,
 ok tuşları dahil) kabuğa gider.
 
-**Testler:** `make test` 23 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
+**Testler:** `make test` 25 testi aynı anda 3 sanal makinede çalıştırır. Her test AnkaOS'u ekransız bir
 QEMU'da açar, kabuğa seri porttan komut yazar ve sonucu denetler: dosyaların elektrik kesintisinden sonra
 da yerinde olması (SATA, NVMe 512/4K), FAT32 imajının Mac'te (`mtools`, `fsck.fat`) doğru okunması, ağdan
 indirilen 300 KB dosyanın SHA-1'i (e1000e ve RTL8139), ses kaydındaki notanın frekansı, hub arkasındaki USB
@@ -108,7 +108,7 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
 - `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
 **Ses:** Intel HDA sürücüsü; `make run` sesi Mac'in hoparlörüne verir. `ses test` kısa bir melodi çalar,
 `ses 50` ana sesi ayarlar; oyunda ses efektleri var. Programlar `ses_ton()` / `ses_pcm()` ile ses çalar.
-Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / Uçuş / Ayarlar** düğmelerinden de açılır; kabukta
+Uygulamalar üst çubuktaki **Dosyalar / Düzenle / Hesap / Çizim / Piyano / Uçuş / Ayarlar / Görevler** düğmelerinden de açılır; kabukta
 `ucus &` gibi arka planda başlatılabilir.
 
 **Ayarlar:** duvar kağıdı (anka, gece, deniz, orman, gri), ses seviyesi, klavye düzeni, saat farkı ve saatte
@@ -118,6 +118,12 @@ saniye gösterimi diske kaydedilir, yeniden açılışta korunur. **Ayarlar** uy
 Ayarlar'ın **Ağ** sayfası ağ kartını, DHCP adreslerini ve trafiği gösterir, "İnterneti dene" ile example.com'a
 bağlanır; Mark adresini (`/ev/mark.conf`, `adres=sunucu:port`) değiştirip "Bağlan" ile dener. API anahtarı
 burada gösterilmez, dosyadaki `anahtar=` satırı olduğu gibi korunur (`ayarlar ag` doğrudan bu sayfayı açar).
+
+**Görev Yöneticisi (`gorevler`):** çalışan görevleri işlemci yüzdesi (tek çekirdeğe göre) ve bellekle listeler,
+son 60 saniyenin toplam işlemci grafiğini ve bellek kullanımını gösterir; saniyede bir yenilenir. Sütun başlığına
+tıklamak sıralar. Görev adının ilk harflerini yazmak o göreve atlar; **Sonlandır** ya da Delete (iki kez) seçili
+programı kapatır (kernel görevleri sonlandırılamaz), Ctrl+K kernel görevlerini gizler. Terminalde `ps` de artık
+programların belleğini gösterir.
 
 **Program kurma (`kur`):** ağdan program kurar. `kur liste` paketleri gösterir, `kur yilan` kurar,
 `kur guncelle` yeni sürümleri getirir, `kur sil yilan` kaldırır. Paketler bu repodaki `paketler/` dizininden

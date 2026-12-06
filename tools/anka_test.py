@@ -1001,6 +1001,44 @@ def bildirim(t):
 
 
 @test
+def gorevler(t):
+    """Görev Yöneticisi: ps'te bellek sütunu, işlemci grafiği, adı yazarak seçip Delete (iki kez) ile sonlandırma."""
+    try:
+        from PIL import Image
+    except ImportError:
+        t.note("Pillow yok: ekran denetimi atlandı")
+        Image = None
+    vm = t.vm()
+    vm.boot()
+    out = vm.run("ps")
+    expect_in("BELLEK", out, "ps başlığı")
+    expect(re.search(r"kabuk\s+ring3\s+\S+\s+\d+\s+\d+ KB", out), f"ps'te kabuğun belleği yok:\n{out}")
+    vm.run("yuk 4000000000 &")
+    start = len(vm.text())
+    vm.send("gorevler\r")
+    time.sleep(4)
+    if Image:
+        # işlemci grafiği: yeşil (06D6A0) çubuklar; yazılardaki yeşil 12 px'ten kısa
+        img = Image.open(vm.screenshot("gorevler")).convert("RGB")
+        px, (w, h) = img.load(), img.size
+        best = 0
+        for x in range(0, w, 1):
+            run = 0
+            for y in range(h):
+                run = run + 1 if px[x, y] == (0x06, 0xD6, 0xA0) else 0
+                best = max(best, run)
+        expect(best >= 12, f"işlemci grafiğinde yük görünmüyor (en uzun yeşil sütun {best} px)")
+    for k in ["yuk", "\x1b[3~", "\x1b[3~"]:
+        vm.send(k)
+        time.sleep(0.5)
+    time.sleep(1)
+    vm.send("\x1b")
+    vm.wait_for(PROMPT_RE, 20, start)
+    out = vm.run("ps")
+    expect(not re.search(r"\byuk\b", out), f"yuk sonlandırılmadı:\n{out}")
+
+
+@test
 def ayarlar(t):
     """Ayarlar: ayar komutu, doğrulama, elle bozulmuş dosya, elektrik kesintisi; Ağ sayfasında Mark adresi ve bağlantı."""
     disk = blank_disk(t.path("disk.img"), 64)

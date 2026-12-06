@@ -157,6 +157,29 @@ void vmm_space_destroy(uint64_t space) {
     pmm_free(space);
 }
 
+// Adres alanının alt yarısında kullandığı fiziksel sayfa sayısı (veri + sayfa tabloları)
+uint64_t vmm_space_pages(uint64_t space) {
+    if (!space) return 0;
+    uint64_t *pml4 = phys_to_virt(space), n = 1;
+    for (int i = 0; i < 256; i++) {
+        if (!(pml4[i] & PTE_PRESENT)) continue;
+        uint64_t *pdpt = phys_to_virt(pml4[i] & PTE_ADDR_MASK);
+        n++;
+        for (int j = 0; j < 512; j++) {
+            if (!(pdpt[j] & PTE_PRESENT) || (pdpt[j] & PTE_HUGE)) continue;
+            uint64_t *pd = phys_to_virt(pdpt[j] & PTE_ADDR_MASK);
+            n++;
+            for (int k = 0; k < 512; k++) {
+                if (!(pd[k] & PTE_PRESENT) || (pd[k] & PTE_HUGE)) continue;
+                uint64_t *pt = phys_to_virt(pd[k] & PTE_ADDR_MASK);
+                n++;
+                for (int l = 0; l < 512; l++) n += pt[l] & PTE_PRESENT;
+            }
+        }
+    }
+    return n;
+}
+
 void vmm_space_activate(uint64_t space) {
     if ((read_cr3() & PTE_ADDR_MASK) != space)
         __asm__ volatile ("mov %0, %%cr3" : : "r"(space) : "memory");

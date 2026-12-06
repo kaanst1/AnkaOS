@@ -40,6 +40,7 @@ uint64_t vmm_translate(uint64_t virt);       // sanal -> fiziksel (eşlenmemişs
 uint64_t vmm_kernel_space(void);
 uint64_t vmm_space_create(void);                     // alt yarı boş, üst yarı kernel
 void vmm_space_destroy(uint64_t space);              // alt yarıdaki her şeyi serbest bırakır
+uint64_t vmm_space_pages(uint64_t space);              // alt yarıda kullanılan sayfalar (tablolar dahil)
 void vmm_space_activate(uint64_t space);             // CR3'e yükle
 bool vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags);
 // Kullanıcıdan gelen işaretçi aralığı şu anki adres alanında erişilebilir mi?

@@ -377,6 +377,7 @@ int sched_list(struct task_info *out, int max) {
             out[n].cpu_ticks = t->cpu_ticks;
             out[n].created_tick = t->created_tick;
             out[n].is_user = t->is_user;
+            out[n].mem_pages = vmm_space_pages(t->space);   // space'i sıfırlayıp yok eden process_exit kesmeler kapalıyken çalışır
             n++;
         }
         t = t->next;

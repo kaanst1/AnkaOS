@@ -90,6 +90,7 @@ struct task_info {
     enum task_state state;
     uint64_t cpu_ticks, created_tick;
     bool is_user;
+    uint64_t mem_pages;             // kullanıcı adres alanının sayfaları (kernel görevi: 0)
 };
 int sched_list(struct task_info *out, int max);
 void sched_debug_dump(void);        // tüm görevleri seri porta yazar (kilitsiz; Ctrl+\ ile)

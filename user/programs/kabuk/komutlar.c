@@ -154,12 +154,14 @@ static void cmd_ps(void) {
     struct anka_task t[48];
     long n = ps(t, 48);
     color(RENK_SOLUK);
-    printf("  %-4s %-12s %-6s %-10s %10s\n", "ID", "AD", "MOD", "DURUM", "CPU (ms)");
+    printf("  %-4s %-12s %-6s %-10s %10s %9s\n", "ID", "AD", "MOD", "DURUM", "CPU (ms)", "BELLEK");
     color(RENK_NORMAL);
     for (long i = 0; i < n; i++) {
         printf("  %-4lu %-12s %-6s ", t[i].id, t[i].name, t[i].is_user ? "ring3" : "kernel");
         print_padded(t[i].state < 5 ? states[t[i].state] : "?", "", 10);
-        printf(" %10lu\n", t[i].cpu_ms);
+        printf(" %10lu", t[i].cpu_ms);
+        if (t[i].mem_kb) printf(" %6lu KB\n", t[i].mem_kb);
+        else printf("         -\n");
     }
     printf("  %ld görev\n", n);
 }

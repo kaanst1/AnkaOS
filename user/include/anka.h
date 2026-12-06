@@ -99,6 +99,7 @@ struct anka_sysinfo {
     uint64_t uptime_ms;
     uint64_t tasks;
     char version[16];
+    uint64_t cpus;          // çalışan işlemci sayısı
 };
 
 struct anka_time {
@@ -127,6 +128,7 @@ struct anka_task {
     uint32_t state;         // 0 hazır, 1 çalışıyor, 2 uyuyor, 3 bitti, 4 askıda
     uint32_t is_user;
     uint64_t cpu_ms;
+    uint64_t mem_kb;        // kullanıcı adres alanı (kod, veri, yığın, sayfa tabloları); kernel görevinde 0
 };
 
 struct anka_setting {
