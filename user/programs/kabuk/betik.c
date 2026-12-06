@@ -39,6 +39,14 @@ static bool run_segment(const char *seg) {
     }
     char **cmd = argv + first;
     int cmdc = argc - first;
+    if (xtrace) {                       // set -x: açılmış hâliyle (standart hataya)
+        eprintf("+");
+        for (int i = 0; i < argc; i++) {
+            if (i < first) eprintf(" %s=%s", argv[i], argv[i] + strlen(argv[i]) + 1);
+            else eprintf(" %s", argv[i]);
+        }
+        eprintf("\n");
+    }
     bool piped = false, keep = true;
     for (int i = 0; i < cmdc; i++) if (is_op(cmd[i]) && !(cmd[i] == op_bg && i == cmdc - 1)) piped = true;
     nest++;
@@ -94,6 +102,12 @@ static bool run_line(const char *text) {
         }
         bool run = next_kind == LIST_SEQ || (next_kind == LIST_AND && last_status == 0) || (next_kind == LIST_OR && last_status != 0);
         if (run && !blank && !run_segment(seg)) keep = false;
+        // && / || zincirinin son komutu başarısız: ERR tuzağı, set -e ise betik biter (koşul içinde değil)
+        if (run && !blank && keep && last_status != 0 && last_status != 130 && (kind < 0 || kind == LIST_SEQ)
+            && !cond_depth && !returning && !aborted) {
+            run_trap(TRAP_ERR);
+            if (errexit && !interactive) { exit_requested = true; keep = false; }
+        }
         if (kind < 0 || !keep || aborted || returning) break;
         next_kind = kind;
         s = e + skip;
@@ -788,8 +802,10 @@ static int exec_block(char **v, int from, int to) {
                 if (th < 0) return syntax("'then' eksik");
                 int nx = find_kw(v, th + 1, fi, "elif", "else");
                 if (nx < 0) nx = fi;
+                cond_depth++;
                 int r = run_simple(after_kw(v[c]));
                 if (!r) r = exec_block(v, c + 1, th);
+                cond_depth--;
                 if (r) return r;
                 if (last_status == 0) { taken = true; r = exec_block(v, th + 1, nx); if (r) return r; }
                 c = nx;
@@ -806,8 +822,10 @@ static int exec_block(char **v, int from, int to) {
             int status = 0;
             for (;;) {
                 if (loop_interrupted()) return FLOW_EXIT;
+                cond_depth++;
                 int r = run_simple(after_kw(s));
                 if (!r) r = exec_block(v, i + 1, dd);
+                cond_depth--;
                 if (r) return r;
                 if ((last_status == 0) == until) break;
                 bool stop;

@@ -612,7 +612,8 @@ const char *builtins[][2] = {
     { "Oklar",   "← → Home End ile satırda gezin; Del sil, Ctrl+U/K başa/sona kadar sil, ↑ ↓ geçmiş" },
     { "; && ||", "zincir: a ; b (sırayla), a && b (a başarılıysa), a || b (a başarısızsa)" },
     { "AD=değer", "değişken: A=5; echo $A ${A}; $? son çıkış kodu, ~ = $EV; set, unset AD" },
-    { "set",     "değişkenleri listele" },
+    { "set",     "değişkenleri listele; set -e (betikte komut başarısız olunca dur), set -x (komutları yaz), +e +x kapatır" },
+    { "trap",    "tuzak: trap 'komut' EXIT (betik biterken), ERR (komut başarısız), INT (Ctrl+C); trap - EXIT" },
     { "export",  "ortama koy (programlar görür): export AD=değer; A=1 program (sadece o komuta)" },
     { "unset",   "değişkeni sil: unset AD" },
     { ".kabukrc", "/ev/.kabukrc açılışta çalışır (değişkenler, cd ...)" },
@@ -722,6 +723,23 @@ bool run_internal(int argc, char **argv) {
         if (argc < 2) { eprintf("Kullanım: source dosya\n"); last_status = 2; }
         else last_status = run_file(argv[1]);
     }
+    else if (!strcmp(c, "set") && argc > 1) {
+        // set -e / +e (betikte hata olunca dur), -x / +x (komutları yaz), -o (seçenekleri göster)
+        for (int i = 1; i < argc; i++) {
+            const char *a = argv[i];
+            if (!strcmp(a, "-o") || !strcmp(a, "+o")) {
+                printf("errexit  %s\nxtrace   %s\n", errexit ? "açık (-e)" : "kapalı", xtrace ? "açık (-x)" : "kapalı");
+                continue;
+            }
+            if ((a[0] != '-' && a[0] != '+') || !a[1]) { eprintf("Kullanım: set [-e|+e] [-x|+x] [-o]\n"); last_status = 2; break; }
+            for (const char *f = a + 1; *f; f++) {
+                if (*f == 'e') errexit = a[0] == '-';
+                else if (*f == 'x') xtrace = a[0] == '-';
+                else { eprintf("set: -%c: bilinmeyen seçenek (-e, -x)\n", *f); last_status = 2; }
+            }
+        }
+    }
+    else if (!strcmp(c, "trap")) last_status = cmd_trap(argc, argv);
     else if (!strcmp(c, "set")) {
         for (int i = 0; i < nvars; i++) printf("%s%s=%s\n", getenv(vars[i].name) ? "export " : "", vars[i].name, vars[i].value);
         list_funcs();

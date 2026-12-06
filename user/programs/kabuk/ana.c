@@ -22,6 +22,76 @@ char **posv;                 // konumsal argümanlar: $0 $1 ... (betik ya da -c)
 int posc;
 long last_bg_pid;
 bool interactive;
+bool errexit, xtrace;
+int cond_depth;
+char *traps[TRAP_N];
+
+// Tuzak komutunu çalıştırır; $? korunur (tuzak exit N demedikçe), tuzak içinde tuzak çalışmaz
+void run_trap(int which) {
+    static bool in_trap;
+    if (in_trap || !traps[which] || !*traps[which]) return;
+    in_trap = true;
+    char *cmd = malloc(strlen(traps[which]) + 1);
+    if (cmd) {
+        strcpy(cmd, traps[which]);
+        int saved = last_status;
+        bool was_exit = exit_requested, was_abort = aborted;
+        exit_requested = false;
+        aborted = false;
+        int saved_cond = cond_depth;
+        cond_depth = 0;
+        run_text(cmd);
+        cond_depth = saved_cond;
+        if (!exit_requested) last_status = saved;
+        exit_requested = exit_requested || was_exit;
+        aborted = aborted || was_abort;
+        free(cmd);
+    }
+    in_trap = false;
+}
+
+static const char *const trap_names[TRAP_N] = { "EXIT", "ERR", "INT" };
+
+static int trap_index(const char *s) {
+    if (!strncmp(s, "SIG", 3)) s += 3;
+    if (!strcmp(s, "EXIT") || !strcmp(s, "0")) return TRAP_EXIT;
+    if (!strcmp(s, "ERR")) return TRAP_ERR;
+    if (!strcmp(s, "INT") || !strcmp(s, "2")) return TRAP_INT;
+    return -1;
+}
+
+// trap                 tuzakları listele
+// trap 'komut' AD...   AD: EXIT (kabuk/betik biterken), ERR (komut başarısız olunca), INT (Ctrl+C ile kesilince)
+// trap - AD...         tuzağı kaldır
+int cmd_trap(int argc, char **argv) {
+    if (argc == 1) {
+        for (int i = 0; i < TRAP_N; i++) if (traps[i]) printf("trap '%s' %s\n", traps[i], trap_names[i]);
+        return 0;
+    }
+    if (argc < 3) { eprintf("Kullanım: trap 'komut' EXIT|ERR|INT, trap - EXIT\n"); return 2; }
+    int status = 0;
+    for (int i = 2; i < argc; i++) {
+        int t = trap_index(argv[i]);
+        if (t < 0) { eprintf("trap: %s: bilinmeyen sinyal (EXIT, ERR, INT)\n", argv[i]); status = 1; continue; }
+        free(traps[t]);
+        traps[t] = NULL;
+        if (strcmp(argv[1], "-")) {
+            traps[t] = malloc(strlen(argv[1]) + 1);
+            if (traps[t]) strcpy(traps[t], argv[1]);
+        }
+    }
+    return status;
+}
+
+// Betik/satır bittikten sonra: Ctrl+C ile kesildiyse INT tuzağı
+static void after_run(void) {
+    if (aborted && traps[TRAP_INT]) run_trap(TRAP_INT);
+}
+
+static int finish(void) {
+    run_trap(TRAP_EXIT);
+    return last_status;
+}
 
 void error(const char *cmd, const char *what, long err) {
     last_status = 1;
@@ -165,12 +235,15 @@ int main(int argc, char **argv) {
         for (int i = 3; i < argc && posc < MAX_ARGS + 1; i++) pv[posc++] = argv[i];
         posv = pv;
         run_text(argv[2]);
-        return last_status;
+        after_run();
+        return finish();
     }
     if (argc >= 2) {
         posv = argv + 1;                                // $0 betiğin yolu
         posc = argc - 1;
-        return run_file(argv[1]);
+        run_file(argv[1]);
+        after_run();
+        return finish();
     }
 
     interactive = true;
@@ -189,8 +262,10 @@ int main(int argc, char **argv) {
         if (!read_more()) { last_status = 130; continue; }
         aborted = false;
         run_text(text);
+        after_run();
         if (exit_requested) break;
     }
+    finish();
     printf("Güle güle!\n");
     return last_status;
 }

@@ -37,6 +37,12 @@ extern bool aborted;                    // Ctrl+C ile kesildi: döngü ve betik 
 extern char **posv;                     // konumsal argümanlar: $0 $1 ... (betik ya da -c)
 extern int posc;
 extern long last_bg_pid;                // $! : son arka plan programı
+extern bool errexit, xtrace;            // set -e (betikte başarısız komut betiği bitirir), set -x (komutları yaz)
+extern int cond_depth;                  // if/while/until koşulu içinde: set -e ve ERR tuzağı uygulanmaz
+enum { TRAP_EXIT, TRAP_ERR, TRAP_INT, TRAP_N };
+extern char *traps[TRAP_N];             // trap 'komut' EXIT|ERR|INT
+void run_trap(int which);
+int cmd_trap(int argc, char **argv);
 extern bool interactive;                // istemli kip (betik ve -c değil)
 
 void color(uint32_t c);
