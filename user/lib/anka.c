@@ -37,6 +37,40 @@ void netinfo(struct anka_netinfo *o) { syscall1(SYS_NETINFO, (long)o); }
 int pipe(int ends[2]) { return (int)syscall1(SYS_PIPE, (long)ends); }
 long read(int h, void *b, size_t m, bool nb) { return syscall4(SYS_READ, h, (long)b, (long)m, nb); }
 long read_stdin(void *b, size_t m) { return read(-1, b, m, false); }
+
+char *read_all(const char *path, size_t *len, long *err) {
+    *len = 0;
+    *err = 0;
+    if (path) {
+        struct anka_stat st;
+        long r = stat(path, &st);
+        if (r == 0 && st.type == 1) r = E_DIZIN;
+        if (r < 0) { *err = r; return NULL; }
+        char *b = malloc((size_t)st.size + 1);
+        if (!b) { *err = E_BELLEK; return NULL; }
+        long n = file_read(path, b, (size_t)st.size);
+        if (n < 0) { free(b); *err = n; return NULL; }
+        b[n] = '\0';
+        *len = (size_t)n;
+        return b;
+    }
+    size_t cap = 4096;
+    char *b = malloc(cap);
+    if (!b) { *err = E_BELLEK; return NULL; }
+    for (;;) {
+        if (*len + 1024 + 1 > cap) {
+            char *nb = realloc(b, cap * 2);
+            if (!nb) { free(b); *err = E_BELLEK; return NULL; }
+            b = nb;
+            cap *= 2;
+        }
+        long n = read_stdin(b + *len, 1024);
+        if (n <= 0) break;
+        *len += (size_t)n;
+    }
+    b[*len] = '\0';
+    return b;
+}
 int set_stdout(int h) { return (int)syscall1(SYS_SET_STDOUT, h); }
 const char *getenv(const char *name) {
     static char val[1024];
@@ -132,6 +166,12 @@ char *strstr(const char *s, const char *needle) {
     for (; *s; s++) if (!strncmp(s, needle, n)) return (char *)s;
     return n ? NULL : (char *)s;
 }
+void *memchr(const void *s, int c, size_t n) {
+    const unsigned char *p = s;
+    for (size_t i = 0; i < n; i++) if (p[i] == (unsigned char)c) return (void *)(p + i);
+    return NULL;
+}
+
 char *strchr(const char *s, int c) {
     for (; *s; s++) if (*s == (char)c) return (char *)s;
     return c == 0 ? (char *)s : NULL;

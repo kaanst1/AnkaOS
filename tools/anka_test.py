@@ -729,6 +729,18 @@ def fonksiyon(t):
     vm.ctrl_c()
     expect_in("kesildi", vm.text()[start:])
     vm.run("trap - INT")
+    # kes, tekil, degistir
+    expect(out("printf 'a:b:c\\nd:e:f\\nyok\\n' | kes -d : -f 1,3") == "a:c\nd:f\nyok", "kes -d -f")
+    expect(out("printf 'a:b:c\\nyok\\n' | kes -s -d: -f 2-") == "b:c", "kes -s, N-")
+    expect(out("echo çiçekler | kes -c 2-4,-1") == "çiçe", "kes -c (UTF-8)")
+    expect(out("printf 'x\\tY\\n' | kes -f 2") == "Y", "kes sekme")
+    expect_in("kes: /tmp/yok.txt", vm.run("kes -f 1 /tmp/yok.txt"))
+    expect(out("printf 'b\\na\\nb\\nc\\nc\\n' | sirala | tekil") == "a\nb\nc", "tekil")
+    expect(out("printf 'b\\na\\nb\\nc\\nc\\n' | sirala | tekil -c | degistir '      ' ''") == "1 a\n2 b\n2 c", "tekil -c")
+    expect(out("printf 'a\\nb\\nb\\n' | tekil -d; printf 'a\\nb\\nb\\n' | tekil -u") == "b\na", "tekil -d / -u")
+    expect(out("echo 'elma elma armut' | degistir elma kiraz") == "kiraz kiraz armut", "degistir")
+    expect(out("echo a.b.c | degistir -1 . _") == "a_b.c", "degistir -1")
+    expect(out("printf 'x\\ny\\n' > /tmp/d.txt; degistir -s y Y /tmp/d.txt; echo -a- | degistir -a +b") == "Y\n+b-", "degistir -s, dosya, - ile başlayan metin")
     # printf
     expect(out("printf '%s-%d\\n' a 5 b 6") == "a-5\nb-6", "printf biçimi tekrar kullanır")
     expect(out("printf '[%-6s|%5s]\\n' şık ab") == "[şık   |   ab]", "printf genişlik (UTF-8)")

@@ -147,9 +147,12 @@ takvim), `yilan` (yılan oyunu), `2048` (sayı kaydırma oyunu). Yeni paket: kay
 `make paketler` (ikili dosyaları ve dizini üretir), commit + push. Farklı kaynak: `kur kaynak http://...`.
 
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,
-`komut > dosya`, `komut >> dosya`. Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar,
-renklendirir), `buyuk` (Türkçe kurallarıyla büyük harf), `sirala [-r]`, `bas [n]`, `yaz dosya [-a]`.
-İlk aşama kabuk ya da çekirdek komutu olabilir, sonrakiler `/bin` programları. Ctrl+C tüm hattı durdurur.
+`komut > dosya`, `komut >> dosya`, `komut < dosya`, `komut << SON` (burada belge), `komut <<< metin`.
+Filtre programları: `say` (satır/kelime/bayt), `bul` (metin arar, renklendirir), `buyuk` (Türkçe kurallarıyla
+büyük harf), `sirala [-r]`, `bas [n]`, `yaz dosya [-a]`, `oku dosya` (dosyayı çıktıya), `kes -d : -f 1,3` /
+`kes -c 1-5` (alan/karakter seçer), `tekil [-c|-d|-u]` (art arda aynı satırlar), `degistir [-1] eski yeni`
+(düz metin değiştirir). Her aşama program, fonksiyon ya da kabuk komutu olabilir (ilki bu kabukta,
+sonrakiler alt kabukta). Ctrl+C tüm hattı durdurur. Betiklerde `set -e`, `set -x`, `trap 'komut' EXIT|ERR|INT`.
 
 **Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
 (ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi

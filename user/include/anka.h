@@ -179,6 +179,7 @@ void netinfo(struct anka_netinfo *out);
 int pipe(int ends[2]);                                    // ends[0] okuma, ends[1] yazma
 long read(int h, void *buf, size_t max, bool nonblock);   // h = -1: stdin. 0 EOF, -11 veri yok
 long read_stdin(void *buf, size_t max);                   // bekleyerek
+char *read_all(const char *path, size_t *len, long *err);  // dosyanın (path NULL: stdin'in) tamamı, sonu '\0'; NULL: hata (*err)
 // Ses (bekleme yapmaz; sesler kernel'de karıştırılır)
 #define DALGA_SINUS 0
 #define DALGA_KARE  1
@@ -249,6 +250,7 @@ int memcmp(const void *a, const void *b, size_t n);
 int strncmp(const char *a, const char *b, size_t n);
 char *strcpy(char *d, const char *s);
 char *strchr(const char *s, int c);
+void *memchr(const void *s, int c, size_t n);
 char *strstr(const char *s, const char *needle);
 char *strrchr(const char *s, int c);
 size_t utf8_len(const char *s);           // karakter (bayt değil) sayısı
