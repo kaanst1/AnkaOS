@@ -15,6 +15,7 @@ struct uwin {
     struct task *owner;
     struct uwin_event q[QUEUE];
     volatile uint32_t head, tail;
+    struct task *waiter;            // olay bekleyen program: olay gelince hemen uyandırılır
 };
 
 static void push(struct uwin *u, struct uwin_event e) {
@@ -24,6 +25,7 @@ static void push(struct uwin *u, struct uwin_event e) {
         u->q[u->head] = e;
         u->head = next;
     }
+    if (u->waiter) task_wake(u->waiter);
     irq_restore(f);
 }
 
@@ -88,8 +90,13 @@ int uwin_next_event(struct uwin *u, struct uwin_event *out, uint64_t timeout_ms)
             irq_restore(f);
             return 1;
         }
-        if (timer_ticks() >= end || task_current()->kill_requested) return 0;
-        task_sleep_ms(2);
+        uint64_t now = timer_ticks();
+        if (now >= end || task_current()->kill_requested) return 0;
+        // Olay gelince push uyandırır; en fazla 50 ms (Ctrl+C / kill yoklaması)
+        uint64_t left = (end - now) * 1000 / TIMER_HZ;
+        u->waiter = task_current();
+        if (u->head == u->tail) task_sleep_ms(left < 50 ? (left ? left : 1) : 50);
+        u->waiter = NULL;
     }
 }
 
