@@ -1379,6 +1379,14 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         expect_in(f"Adres: {base}/alt/", out)
         expect_in("Dizin sayfası", out)
         expect_in("3000000 bayt", vm.run(f"getir {base}/buyuk.bin /tmp/buyuk", 60))
+        # Sistem panosu: tut ve kabukta Ctrl+V
+        vm.run("echo merhaba pano | tut")
+        expect_in("merhaba pano", vm.run("tut"))
+        vm.run("tut echo yapıştırıldı")
+        start = len(vm.text())
+        vm.send("\x16\r")
+        vm.wait_for(re.compile(r"\nyapıştırıldı"), 10, start)
+        vm.wait_for(PROMPT_RE, 10, start)
         out = vm.run(f"boru -m {base}/resimler.html", 30)
         expect(re.search(r"Önce \[kırmızı\] {10,}sonra", out), f"resim kutusu 160 px yer kaplamalı:\n{out}")
         expect_in("[mavi][1] [kayıp]", out)
@@ -1431,6 +1439,14 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         expect(9000 <= blue <= 9800, f"PNG görünmüyor ({blue} mavi piksel, 9600 beklenirdi)")
         expect(any(r.startswith("/yok.png") for r in srv.requests), "kayıp resim istenmedi")
         expect(not any(".svg" in r or ".gif" in r for r in srv.requests), f"SVG / iz pikseli istenmemeliydi: {srv.requests}")
+        # Pano: Börü'de adresi kopyala (Ctrl+L, Ctrl+C), pencereyi kapat, kabukta tut ile oku
+        vm.send("\x0c")
+        time.sleep(0.3)
+        vm.send("\x03")
+        time.sleep(0.3)
+        vm.monitor("sendkey ctrl-w", 0.5)
+        time.sleep(1)
+        expect_in(f"{base}/resimler.html", vm.run("tut"))
     finally:
         srv.close()
 

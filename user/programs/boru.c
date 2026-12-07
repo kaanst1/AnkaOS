@@ -1348,6 +1348,7 @@ static void glyph_style(int x, int y, uint32_t cp, uint32_t color, uint8_t flags
 }
 
 static void draw_image(const struct doc *d, const struct run *r, int y);
+static bool sel_range_in(int i, int n, int *s, int *e);
 
 static void draw_field(const struct doc *d, const struct run *r, int idx, int y) {
     const struct field *f = &d->fields[r->field];
@@ -1392,6 +1393,11 @@ static void draw_run(const struct doc *d, const struct run *r, int oy, int idx) 
         if (matches[m].run == idx)
             cv_fill(&cv, r->x + matches[m].start * 8 * r->scale, y, matches[m].len * 8 * r->scale, LINE * r->scale - 1,
                     m == cur_match ? 0xFF9632 : 0xFFF176);
+    {
+        int ss, se, n = chars(d->pool + r->off, r->len);
+        if (sel_range_in(idx, n, &ss, &se))
+            cv_fill(&cv, r->x + ss * 8 * r->scale, y, (se - ss) * 8 * r->scale, LINE * r->scale - 1, 0xC6DAFC);
+    }
     const char *s = d->pool + r->off, *e = s + r->len;
     bool brackets = r->field >= 0 && r->len >= 2 && *s == '[' && e[-1] == ']';   // <input type=submit>
     char tmp[1024];
@@ -1956,6 +1962,119 @@ static int dump(const char *url) {
     return 0;
 }
 
+// ---- seçim ve pano --------------------------------------------------------------------------------------
+
+static bool press_page, selecting, has_sel;
+static int press_x, press_y;
+static int sel_a, sel_ac, sel_b, sel_bc;        // seçim uçları: (run, karakter)
+
+// Ekran noktasındaki (run, karakter): aynı satırda en yakın run; satır yoksa önceki satırın sonu
+static void hit(struct tab *t, int x, int y, int *run, int *ch) {
+    const struct doc *d = &t->doc;
+    int dy = y - TOP + t->scroll, best = -1, bd = 1 << 30, last_before = -1;
+    for (int i = 0; i < d->nruns; i++) {
+        const struct run *r = &d->runs[i];
+        if (r->y <= dy) last_before = i;
+        if (dy < r->y || dy >= r->y + run_h(r)) continue;
+        int dist = x < r->x ? r->x - x : x >= r->x + r->w ? x - (r->x + r->w) + 1 : 0;
+        if (dist < bd) { bd = dist; best = i; }
+    }
+    if (best < 0) { *run = last_before < 0 ? 0 : last_before; *ch = last_before < 0 ? 0 : 1 << 20; return; }
+    const struct run *r = &d->runs[best];
+    int cw = 8 * r->scale, n = chars(d->pool + r->off, r->len);
+    int c = r->img >= 0 ? (x < r->x + r->w / 2 ? 0 : n) : (x - r->x + cw / 2) / cw;
+    *run = best;
+    *ch = c < 0 ? 0 : c > n ? n : c;
+}
+
+// Seçimin bu run'daki karakter aralığı [s, e); seçili değilse false
+static bool sel_range_in(int i, int n, int *s, int *e) {
+    if (!has_sel) return false;
+    int ar = sel_a, ac = sel_ac, br = sel_b, bc = sel_bc;
+    if (br < ar || (br == ar && bc < ac)) { int tr = ar, tc = ac; ar = br; ac = bc; br = tr; bc = tc; }
+    if (i < ar || i > br) return false;
+    *s = i == ar ? ac : 0;
+    *e = i == br ? bc : n;
+    if (*e > n) *e = n;
+    if (*s > n) *s = n;
+    return *e > *s;
+}
+
+// Seçili metin: run'lar sırayla; satır değişince \n, aradaki boşlukta ' '
+static char *selected_text(struct tab *t, size_t *len) {
+    const struct doc *d = &t->doc;
+    size_t cap = 1024, o = 0;
+    char *b = malloc(cap);
+    int prev = -1;
+    for (int i = 0; b && i < d->nruns; i++) {
+        const struct run *r = &d->runs[i];
+        if (r->img >= 0) continue;
+        int n = chars(d->pool + r->off, r->len), s, e;
+        if (!sel_range_in(i, n, &s, &e)) continue;
+        const char *p = d->pool + r->off, *end = p + r->len;
+        for (int k = 0; k < s && p < end; k++) utf8_next(&p);
+        const char *q = p;
+        for (int k = s; k < e && q < end; k++) utf8_next(&q);
+        size_t need = (size_t)(q - p) + 2;
+        if (o + need + 1 > cap) { while (o + need + 1 > cap) cap *= 2; char *nb = realloc(b, cap); if (!nb) break; b = nb; }
+        if (prev >= 0) {
+            const struct run *pr = &d->runs[prev];
+            if (r->y >= pr->y + run_h(pr)) b[o++] = '\n';
+            else if (r->x > pr->x + pr->w) b[o++] = ' ';
+        }
+        memcpy(b + o, p, (size_t)(q - p));
+        o += (size_t)(q - p);
+        prev = i;
+    }
+    if (b) b[o] = 0;
+    *len = o;
+    return b;
+}
+
+static void copy_key(struct tab *t) {
+    const char *what = NULL;
+    if (editing) { clip_set(edit, strlen(edit)); what = "Adres"; }
+    else if (focus_field >= 0 && focus_field < t->doc.nfields) { const char *v = t->doc.fields[focus_field].value; clip_set(v, strlen(v)); what = "Kutudaki yazı"; }
+    else if (finding) { clip_set(find_text, strlen(find_text)); what = "Aranan"; }
+    else if (has_sel) {
+        size_t n;
+        char *b = selected_text(t, &n);
+        if (b) { clip_set(b, n); free(b); }
+        snprintf(status, sizeof status, "Kopyalandı (%lu bayt)", (unsigned long)n);
+        return;
+    } else { clip_set(t->url, strlen(t->url)); what = "Sayfa adresi"; }
+    snprintf(status, sizeof status, "%s kopyalandı", what);
+}
+
+static void paste_key(void) {
+    struct tab *t = tabs[cur_tab];
+    size_t n;
+    char *c = clip_get(&n);
+    if (!c) return;
+    char *buf; size_t cap, *caret_p;
+    if (editing) {
+        if (select_all) { edit[0] = 0; caret = 0; select_all = false; }
+        buf = edit; cap = sizeof edit; caret_p = &caret;
+    } else if (focus_field >= 0 && focus_field < t->doc.nfields) {
+        buf = t->doc.fields[focus_field].value; cap = sizeof t->doc.fields[0].value; caret_p = &fcaret;
+    } else if (finding) {
+        buf = find_text; cap = sizeof find_text; caret_p = &find_len;
+    } else {                                                        // sayfada: adres çubuğuna yapıştır (Chrome gibi)
+        start_edit();
+        edit[0] = 0; caret = 0; select_all = false;
+        buf = edit; cap = sizeof edit; caret_p = &caret;
+    }
+    for (const char *p = c; *p; ) {
+        uint32_t cp = utf8_next(&p);
+        if (cp == '\r') continue;
+        if (cp == '\n' || cp == '\t') cp = ' ';
+        line_edit(buf, cap, caret_p, cp);
+    }
+    free(c);
+    edit_len = strlen(edit);
+    if (finding) find_update(t, true);
+}
+
 // ---- resim yükleme (arka planda, görünen ve yakınındakiler önce) ----------------------------------------
 
 static struct win_event pend[32];   // resim inerken gelen ve kaydırma olmayan olaylar: indirme kesilir, sonra işlenir
@@ -2096,15 +2215,42 @@ int main(int argc, char **argv) {
         if (ev.type == EV_CLOSE) return 0;
         struct tab *t = tabs[cur_tab];
         int before = cur_tab, before_n = ntabs;
-        if (ev.type == EV_DOWN) { if (ev.c & 1) click(ev.a, ev.b); }
+        if (ev.type == EV_DOWN) {
+            if (!(ev.c & 1)) continue;
+            if (ev.b >= TOP && ev.a < W - SB_W) {                    // sayfa: bırakınca tıklama, sürüklenirse seçim
+                press_page = true; press_x = ev.a; press_y = ev.b; selecting = false;
+                hit(t, ev.a, ev.b, &sel_a, &sel_ac);
+                sel_b = sel_a; sel_bc = sel_ac;
+                has_sel = false;
+                editing = false;
+            } else click(ev.a, ev.b);
+        }
         else if (ev.type == EV_WHEEL) scroll_to(t, t->scroll + ev.c * 3 * LINE);
         else if (ev.type == EV_MOVE && sb_drag >= 0) {
             if (t->doc.height > VIEW_H) scroll_to(t, (ev.b - TOP) * (t->doc.height - VIEW_H) / VIEW_H);
-        } else if (ev.type == EV_UP) sb_drag = -1;
+        } else if (ev.type == EV_MOVE && press_page) {
+            int dx = ev.a - press_x, dy = ev.b - press_y;
+            if (dx * dx + dy * dy > 16) selecting = true;
+            if (!selecting) continue;
+            if (ev.b > H - 24) scroll_to(t, t->scroll + 24);           // kenara sürükleyince kaydır
+            else if (ev.b < TOP + 8) scroll_to(t, t->scroll - 24);
+            hit(t, ev.a, ev.b, &sel_b, &sel_bc);
+            has_sel = sel_a != sel_b || sel_ac != sel_bc;
+        } else if (ev.type == EV_UP) {
+            sb_drag = -1;
+            if (press_page && !selecting) click(press_x, press_y);
+            press_page = false;
+            selecting = false;
+        }
         else if (ev.type == EV_KEY) {
             uint32_t k = (uint32_t)ev.a;
             status[0] = 0;
-            if (k == 0x0C) { finding = false; start_edit(); }               // Ctrl+L
+            if (k == 3) copy_key(t);                                       // Ctrl+C
+            else if (k == 0x16) paste_key();                               // Ctrl+V
+            else if (k == 1 && !editing && focus_field < 0 && !finding && t->doc.nruns) {   // Ctrl+A: sayfanın tümü
+                sel_a = 0; sel_ac = 0; sel_b = t->doc.nruns - 1; sel_bc = 1 << 20; has_sel = true;
+            }
+            else if (k == 0x0C) { finding = false; start_edit(); }          // Ctrl+L
             else if (k == 0x06) { finding = true; editing = false; focus_field = -1; find_len = strlen(find_text); find_update(t, true); }  // Ctrl+F
             else if (k == 0x14) { if (new_tab("boru:yeni")) start_edit(); } // Ctrl+T
             else if (k == 0x17) {                                          // Ctrl+W
@@ -2122,6 +2268,7 @@ int main(int argc, char **argv) {
         } else continue;
         if (cur_tab != before || ntabs != before_n) {               // başka sekme: form odağı ve bulunanlar onun değil
             focus_field = -1;
+            has_sel = false;
             if (finding) find_update(tabs[cur_tab], false);
         }
         draw();

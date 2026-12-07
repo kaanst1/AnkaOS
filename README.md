@@ -161,6 +161,9 @@ büyük harf), `sirala [-r]`, `bas [n]`, `yaz dosya [-a]`, `oku dosya` (dosyayı
 `kes -c 1-5` (alan/karakter seçer), `tekil [-c|-d|-u]` (art arda aynı satırlar), `degistir [-1] eski yeni`
 (düz metin değiştirir). Her aşama program, fonksiyon ya da kabuk komutu olabilir (ilki bu kabukta,
 sonrakiler alt kabukta). Ctrl+C tüm hattı durdurur. Betiklerde `set -e`, `set -x`, `trap 'komut' EXIT|ERR|INT`.
+**Sistem panosu:** Düzenle, Börü (sayfada fareyle seç, Ctrl+C; adres/kutu/bul'da Ctrl+C / Ctrl+V), Dosyalar (ad
+kutusunda Ctrl+V) ve kabuk (Ctrl+V satıra yapıştırır) aynı panoyu kullanır. `komut | tut` çıktıyı panoya koyar,
+`tut kelimeler` kelimeleri, `tut` panodakini yazar, `tut -s` boşaltır.
 
 **Programlar (user space):** `/bin` altındaki programlar ayrı bir adres alanında, kullanıcı modunda
 (ring 3) çalışır ve kernel'den hizmeti sistem çağrılarıyla (`int 0x80`) ister. Hatalı bir program sistemi

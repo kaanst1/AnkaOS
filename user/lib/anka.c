@@ -83,6 +83,20 @@ int unsetenv(const char *name) { return (int)syscall3(SYS_SETENV, (long)name, 0,
 long env_list(char *buf, size_t size) { return syscall3(SYS_GETENV, 0, (long)buf, (long)size); }
 int set_stdin(int h) { return (int)syscall1(SYS_SET_STDIN, h); }
 long child_wait(uint32_t ms) { return syscall1(SYS_CHILD_WAIT, ms); }
+long clip_set(const char *text, size_t len) { return syscall3(SYS_CLIP_SET, (long)text, (long)len, 0); }
+char *clip_get(size_t *len) {
+    for (;;) {                                  // araya başka bir yazma girerse yeniden dene
+        long n = syscall3(SYS_CLIP_GET, 0, 0, 0);
+        if (n <= 0) { if (len) *len = 0; return NULL; }
+        char *b = malloc((size_t)n + 1);
+        if (!b) return NULL;
+        long m = syscall3(SYS_CLIP_GET, (long)b, n, 0);
+        if (m != n) { free(b); continue; }
+        b[n] = 0;
+        if (len) *len = (size_t)n;
+        return b;
+    }
+}
 int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool stdin_is_tty(void) { return syscall0(SYS_STDIN_TTY) != 0; }

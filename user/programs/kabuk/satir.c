@@ -188,6 +188,15 @@ bool read_line(void) {
                 line_pos = 0;
                 delete_range(0, to);
             }
+        } else if (k == 22) {                       // Ctrl+V: sistem panosunu yapıştır (satır sonları boşluk olur)
+            size_t n;
+            char *c = clip_get(&n);
+            if (c) {
+                while (n && (c[n - 1] == '\n' || c[n - 1] == '\r')) n--;
+                for (size_t i = 0; i < n; i++) if (c[i] == '\n' || c[i] == '\r' || c[i] == '\t') c[i] = ' ';
+                if (line_len + n < sizeof line - 1) insert_text(c, n);
+                free(c);
+            }
         } else if (k == '\t') {
             complete();
         } else if (k == 12) {                       // Ctrl+L

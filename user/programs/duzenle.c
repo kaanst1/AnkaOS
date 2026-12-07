@@ -48,7 +48,7 @@ static int win;
 // Pano: kod noktaları, satır sonları '\n'
 static uint32_t *clip;
 static int clip_len;
-static bool clip_set;
+static bool clip_have;   // clip: son kopyalanan (satır yapıştırma bilgisi için); asıl pano sistemde
 
 // Seçim: çapa (ay, ax) ile imleç arası
 static bool sel_on, marking, mouse_drag;
@@ -397,7 +397,15 @@ static void set_clip(const uint32_t *t, int n) {
     clip = malloc((size_t)(n + 1) * 4);
     clip_len = clip ? n : 0;
     if (clip) memcpy(clip, t, (size_t)n * 4);
-    clip_set = clip != NULL;
+    clip_have = clip != NULL;
+    // Sistem panosuna UTF-8 olarak (Börü, kabuk ve tut da görür)
+    char *u = malloc((size_t)n * 4 + 1);
+    if (u) {
+        size_t k = 0;
+        for (int i = 0; i < n; i++) k += (size_t)utf8_put(u + k, t[i]);
+        clip_set(u, k);
+        free(u);
+    }
 }
 
 static void copy_selection(bool cut) {
@@ -440,7 +448,19 @@ static void copy_selection(bool cut) {
 }
 
 static void paste(void) {
-    if (!clip_set) { set_msg("Pano boş"); return; }
+    // Sistem panosu başka bir programdan değiştiyse onu yapıştır
+    size_t sl;
+    char *sys = clip_get(&sl);
+    if (sys) {
+        uint32_t *t = malloc((sl + 1) * 4);
+        int n = 0;
+        if (t) for (const char *p = sys; *p; ) { uint32_t c = utf8_next(&p); if (c != '\r') t[n++] = c; }
+        bool same = t && clip_have && n == clip_len && !memcmp(t, clip, (size_t)n * 4);
+        if (t && !same) { free(clip); clip = t; clip_len = n; clip_have = true; line_paste_pending = false; t = NULL; }
+        free(t);
+        free(sys);
+    }
+    if (!clip_have) { set_msg("Pano boş"); return; }
     new_group();
     delete_selection();
     if (line_paste_pending) cx = 0;      // kesilen tam satır: imlecin satırının önüne

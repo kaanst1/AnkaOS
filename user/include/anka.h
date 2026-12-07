@@ -54,6 +54,8 @@
 #define SYS_STDIN_TTY   45
 #define SYS_SET_STDIN   46
 #define SYS_CHILD_WAIT  47
+#define SYS_CLIP_SET    48
+#define SYS_CLIP_GET    49
 
 // Hata kodları (negatif dönüş değerleri)
 #define E_YOK        -1     // dosya/dizin yok
@@ -206,6 +208,8 @@ int setenv(const char *name, const char *value);            // 0 ya da < 0
 int unsetenv(const char *name);
 long env_list(char *buf, size_t size);                      // "AD=değer\0..." blok; toplam uzunluk
 int set_stdin(int h);                                     // okuma ucu ya da -1: klavye; önceki değeri döner
+long clip_set(const char *text, size_t len);               // sistem panosuna yaz (UTF-8)
+char *clip_get(size_t *len);                               // panonun kopyası (malloc, NUL ile biter) ya da boşsa NULL
 long child_wait(uint32_t ms);                             // en fazla ms bekle; bir çocuk bitince hemen döner
 int set_stderr(int h);                                    // -1: ekran, -2: stdout'u izle (2>&1); çocuklar devralır
 bool ctrl_c_pressed(void);

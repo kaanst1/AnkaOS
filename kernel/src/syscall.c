@@ -23,6 +23,7 @@
 #include "net.h"
 #include "sound.h"
 #include "settings.h"
+#include "memops.h"
 
 #define EFAULT  -14   // geçersiz işaretçi
 #define EINVAL  -22
@@ -294,6 +295,30 @@ static int64_t sys_child_wait(uint64_t ms) {
     self->wake_on_child = false;
     for (struct proc_status *c = self->children; c; c = c->next) if (c->done) return 1;
     return 0;
+}
+
+// ---- sistem panosu (tüm programlar ortak: Düzenle, Börü, kabuk, tut) ----
+#define CLIP_MAX (1u << 20)
+static char *clip_buf;
+static uint64_t clip_len;
+
+static int64_t sys_clip_set(uint64_t buf, uint64_t len) {
+    if (len > CLIP_MAX) return ENOMEM;
+    if (!vmm_user_ok(buf, len, false)) return EFAULT;
+    char *n = len ? kmalloc(len) : NULL;
+    if (len && !n) return ENOMEM;
+    if (len) memcpy(n, (const void *)buf, len);
+    kfree(clip_buf);
+    clip_buf = n;
+    clip_len = len;
+    return 0;
+}
+
+static int64_t sys_clip_get(uint64_t buf, uint64_t max) {
+    uint64_t n = clip_len < max ? clip_len : max;
+    if (!vmm_user_ok(buf, n, true)) return EFAULT;
+    if (n) memcpy((void *)buf, clip_buf, n);
+    return (int64_t)clip_len;
 }
 
 static int64_t sys_ps(uint64_t uptr, uint64_t max) {
@@ -789,6 +814,8 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_SPAWN:      r = sys_spawn(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     case SYS_WAIT:       r = sys_wait(f->rdi, f->rsi); break;
     case SYS_CHILD_WAIT: r = sys_child_wait(f->rdi); break;
+    case SYS_CLIP_SET:   r = sys_clip_set(f->rdi, f->rsi); break;
+    case SYS_CLIP_GET:   r = sys_clip_get(f->rdi, f->rsi); break;
     case SYS_KILL:       r = task_kill(f->rdi) ? 0 : -1; break;
     case SYS_CHDIR:      r = sys_chdir(f->rdi); break;
     case SYS_GETCWD:     r = sys_getcwd(f->rdi, f->rsi); break;

@@ -337,6 +337,16 @@ static void name_key(uint32_t k) {
         input[input_len] = 0;
         return;
     }
+    if (k == 0x16) {                                   // Ctrl+V: panodaki ilk satır (/ olmadan)
+        size_t n;
+        char *c = clip_get(&n);
+        for (const char *p = c; p && *p && *p != '\n' && *p != '\r'; ) {
+            uint32_t cp = utf8_next(&p);
+            if (cp >= 32 && cp != '/') name_key(cp);
+        }
+        free(c);
+        return;
+    }
     if (k < 32 || k >= 0xE000 || k == '/' || input_len + 4 >= (int)sizeof input) return;
     input_len += utf8_put(input + input_len, k);
     input[input_len] = 0;

@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ANKAOS_VERSION "0.57"
+#define ANKAOS_VERSION "0.58"
 
 #define UI_COLOR_ANKA 0xF48C06
 #define UI_COLOR_TEXT 0xE0DED4
