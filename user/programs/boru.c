@@ -72,7 +72,10 @@ static int chars(const char *s, size_t n) {
 // ---- belge: dizilmiş sayfa -------------------------------------------------------------
 enum { F_BOLD = 1, F_ULINE = 2, F_CODE = 4, F_ITALIC = 8, F_STRIKE = 16 };
 
-struct run { int x, y, w, scale; uint32_t color; uint8_t flags; int link; size_t off, len; int field; };
+struct run { int x, y, w, scale; uint32_t color; uint8_t flags; int link; size_t off, len; int field; int img, h; };
+// Resimler: adrese göre bir kez yüklenir; px = çizileceği boyuta (sw x sh) ölçeklenmiş, beyaza karıştırılmış
+enum { IMG_WAIT, IMG_DONE, IMG_FAIL };
+struct image_ent { char url[URL_MAX]; int state; int ow, oh; uint32_t *orig; int sw, sh; uint32_t *px; bool alt_sized; };
 // Form alanları: yazı kutusu (metni sayfa çizilirken alandan alınır), gizli alan, gönder düğmesi
 enum { FLD_TEXT, FLD_HIDDEN, FLD_SUBMIT };
 struct form { char action[URL_MAX]; bool post; };
@@ -88,6 +91,9 @@ struct doc {
     struct form *forms; int nforms, cforms;
     struct field *fields; int nfields, cfields;
     struct anchor *anchors; int nanchors, canchors;
+    struct image_ent *imgs; int nimgs, cimgs;
+    char *src; size_t srclen; bool plain;   // yeniden dizmek için (boyutsuz resim yüklenince)
+    char base[URL_MAX];
     int height;
     char title[128];
 };
@@ -96,6 +102,8 @@ static void doc_free(struct doc *d) {
     free(d->pool); free(d->runs); free(d->rects);
     for (int i = 0; i < d->nlinks; i++) free(d->links[i]);
     free(d->links); free(d->forms); free(d->fields); free(d->anchors);
+    for (int i = 0; i < d->nimgs; i++) { free(d->imgs[i].orig); free(d->imgs[i].px); }
+    free(d->imgs); free(d->src);
     memset(d, 0, sizeof *d);
 }
 
@@ -386,6 +394,7 @@ struct lay {
     int nav;                    // <nav> içi: bloklar tek satırda, '|' ile ayrılır
     bool sep;                   // son eklenen ayırıcıydı
     bool want_bullet;           // <li> açıldı: madde işareti ilk içerikle birlikte çizilir
+    char navname[8][16]; int navdepth[8], nnavel;   // açık menü öğeleri (kapanışları sayılır)
     char base[URL_MAX];
     char title[128]; size_t tlen;
 };
@@ -459,7 +468,7 @@ static void word(struct lay *l, const char *w, size_t n) {
         if (!nr) return;
         d->runs = nr;
         size_t off = pool_add(d, w, n);
-        d->runs[d->nruns] = (struct run){ l->x, l->y, ww, sc, color, flags, link, off, n, l->button };
+        d->runs[d->nruns] = (struct run){ l->x, l->y, ww, sc, color, flags, link, off, n, l->button, -1, 0 };
         l->cur = d->nruns++;
         l->x += ww;
     }
@@ -518,7 +527,7 @@ static void bullet(struct lay *l) {
         if (!nr) return;
         l->d->runs = nr;
         size_t off = pool_add(l->d, num, (size_t)k);
-        l->d->runs[l->d->nruns++] = (struct run){ l->indent - 8 * k - 6, l->y, 8 * k, 1, C_TEXT, 0, -1, off, (size_t)k, -1 };
+        l->d->runs[l->d->nruns++] = (struct run){ l->indent - 8 * k - 6, l->y, 8 * k, 1, C_TEXT, 0, -1, off, (size_t)k, -1, -1, 0 };
     } else {
         int s = d == 0 ? 5 : 4;
         if (d == 0) add_rect(l->d, l->indent - 13, l->y + 7, s, s, C_TEXT);
@@ -564,6 +573,55 @@ static bool attr(const char *attrs, size_t n, const char *name, char *out, size_
     return false;
 }
 
+// Resim kutusu: satır içinde w x h yer ayırır (boyut bilinmiyorsa yüklenmiş resimden, o da yoksa açıklama
+// kadar). Sığmazsa oranı korunarak küçültülür.
+static void image(struct lay *l, const char *url, int w, int h, const char *alt) {
+    struct doc *d = l->d;
+    int idx = -1;
+    for (int i = 0; i < d->nimgs; i++) if (!strcmp(d->imgs[i].url, url)) { idx = i; break; }
+    if (idx < 0) {
+        struct image_ent *e = grow(d->imgs, &d->cimgs, d->nimgs + 1, sizeof *e);
+        if (!e) return;
+        d->imgs = e;
+        idx = d->nimgs++;
+        memset(&e[idx], 0, sizeof *e);
+        copy(e[idx].url, url, URL_MAX);
+    }
+    struct image_ent *e = &d->imgs[idx];
+    if ((!w || !h) && e->state == IMG_DONE && e->ow) {          // yüklenmiş: gerçek boyut
+        if (!w && !h) { w = e->ow; h = e->oh; }
+        else if (!w) w = e->ow * h / e->oh;
+        else h = e->oh * w / e->ow;
+    }
+    char t[140];
+    int tl = snprintf(t, sizeof t, "[%s]", alt[0] ? alt : "resim");
+    if (!w || !h) {                                             // boyut yok: açıklama kadar yer, sonra yeniden dizilir
+        w = chars(t, (size_t)tl) * 8 + 4;
+        h = LINE;
+        e->alt_sized = true;
+    }
+    int avail = l->right - l->indent;
+    if (w > avail) { h = h * avail / w; w = avail; }
+    if (h < 1) h = 1;
+    start_content(l);
+    if (l->want_bullet) { l->want_bullet = false; bullet(l); }
+    bool sp = l->space && !l->line_start;
+    if (!l->line_start && l->x + (sp ? 8 : 0) + w > l->right) { newline(l); sp = false; }
+    if (sp) l->x += 8;
+    struct run *nr = grow(d->runs, &d->cruns, d->nruns + 1, sizeof *nr);
+    if (!nr) return;
+    d->runs = nr;
+    size_t off = pool_add(d, t, (size_t)tl);
+    int link = l->nlink ? l->link[l->nlink - 1] : -1;
+    d->runs[d->nruns++] = (struct run){ l->x, l->y, w, 1, C_DIM, F_ITALIC, link, off, (size_t)tl, -1, idx, h };
+    l->cur = -1;
+    l->x += w;
+    if (l->line_h < h + 4) l->line_h = h + 4;
+    l->line_start = false;
+    l->space = false;
+    l->sep = false;
+}
+
 // Değersiz öznitelik var mı (hidden, checked)
 static bool hidden_attr(const char *attrs, size_t an, const char *name) {
     size_t nl = strlen(name);
@@ -588,6 +646,20 @@ static bool hidden_el(const char *attrs, size_t an) {
     return false;
 }
 
+static bool menu_like(const char *name, const char *attrs, size_t an) {
+    if (!strcmp(name, "nav")) return true;
+    static const char *const ok[] = { "div", "ul", "ol", "section", "aside", "header", "footer", "span", "details", NULL };
+    if (!tag_is(name, ok)) return false;
+    char v[200];
+    if (attr(attrs, an, "role", v, sizeof v) && (!strcmp(v, "navigation") || !strcmp(v, "menu") || !strcmp(v, "menubar")))
+        return true;
+    if (attr(attrs, an, "class", v, sizeof v)) {
+        for (char *c = v; *c; c++) *c = lower(*c);
+        if (strstr(v, "dropdown") || strstr(v, "menu")) return true;
+    }
+    return false;
+}
+
 static void tag(struct lay *l, const char *name, bool close, const char *attrs, size_t an) {
     struct doc *d = l->d;
     if (tag_is(name, skips)) { if (close) { if (l->skip) l->skip--; } else l->skip++; return; }
@@ -598,9 +670,19 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
         struct anchor *a = grow(d->anchors, &d->canchors, d->nanchors + 1, sizeof *a);
         if (a) { d->anchors = a; copy(a[d->nanchors].id, id, sizeof a->id); a[d->nanchors++].y = l->y + (l->line_start ? l->gap : 0); }
     }
-    if (!strcmp(name, "nav")) {
-        if (!close) { block(l, 6); l->nav++; } else if (l->nav) { l->nav--; block(l, 6); }
+    // Menü gibi öğeler (<nav>, role=navigation/menu, sınıfında "menu"/"dropdown"): içleri tek paragraf.
+    // Kapanışı bulmak için aynı adlı etiketler sayılır (en çok 8 iç içe).
+    // Önce yeni menü mü (iç içe aynı adlı menü dıştakinin sayacını artırmamalı), sonra açık olanın sayacı
+    if (!close && l->nnavel < 8 && menu_like(name, attrs, an)) {
+        if (!l->nav) block(l, 6);                                // iç içe menü: aynı paragrafta kalır
+        copy(l->navname[l->nnavel], name, sizeof l->navname[0]);
+        l->navdepth[l->nnavel++] = 1;
+        l->nav++;
         return;
+    }
+    if (l->nnavel && !strcmp(name, l->navname[l->nnavel - 1])) {
+        if (!close) l->navdepth[l->nnavel - 1]++;
+        else if (--l->navdepth[l->nnavel - 1] == 0) { l->nnavel--; if (l->nav) l->nav--; if (!l->nav) block(l, 6); return; }
     }
     // Menü içinde bloklar ve listeler satır kırmaz: öğeler aynı satırda " | " ile ayrılır
     static const char *const nav_breaks[] = { "li", "ul", "ol", "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "dd", "dt",
@@ -724,14 +806,27 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
         return;
     }
     if (!strcmp(name, "img") && !close) {
-        char alt[128];
-        if (attr(attrs, an, "alt", alt, sizeof alt) && alt[0]) {
-            char t[140];
-            snprintf(t, sizeof t, "[%s]", alt);
-            l->italic++;
-            text(l, t, strlen(t));
-            l->italic--;
+        char alt[128] = "", src[URL_MAX] = "", ws[16] = "", hs[16] = "";
+        attr(attrs, an, "alt", alt, sizeof alt);
+        if (!attr(attrs, an, "src", src, sizeof src) || !src[0] || starts(src, "data:"))
+            if (!attr(attrs, an, "data-src", src, sizeof src)) src[0] = 0;
+        int w = attr(attrs, an, "width", ws, sizeof ws) && !strchr(ws, '%') ? atoi(ws) : 0;
+        int h = attr(attrs, an, "height", hs, sizeof hs) && !strchr(hs, '%') ? atoi(hs) : 0;
+        size_t sl = strlen(src);
+        bool svg = sl > 4 && (!strcmp(src + sl - 4, ".svg") || strstr(src, ".svg?"));
+        if (!src[0] || svg || starts(src, "data:") || (w && w <= 2) || (h && h <= 2) || l->in_title) {
+            if (alt[0]) {                                       // gösterilemiyor: açıklaması
+                char t[140];
+                snprintf(t, sizeof t, "[%s]", alt);
+                l->italic++;
+                text(l, t, strlen(t));
+                l->italic--;
+            }
+            return;
         }
+        char abs[URL_MAX];
+        resolve(l->base, src, abs, sizeof abs);
+        image(l, abs, w, h, alt);
         return;
     }
     if (!strcmp(name, "input") && !close) {
@@ -811,6 +906,13 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
 static void layout(struct doc *d, const char *html, size_t n, const char *base, int width, bool plain) {
     struct lay *l = calloc(1, sizeof *l);
     if (!l) return;
+    if (d->src != html) {                                       // kaynağı sakla (resimler gelince yeniden dizilir)
+        free(d->src);
+        d->src = malloc(n + 1);
+        if (d->src) { memcpy(d->src, html, n); d->src[n] = 0; d->srclen = n; }
+        d->plain = plain;
+        copy(d->base, base, sizeof d->base);
+    }
     l->d = d;
     l->right = width - MARGIN;
     l->x = l->indent = MARGIN;
@@ -1245,6 +1347,8 @@ static void glyph_style(int x, int y, uint32_t cp, uint32_t color, uint8_t flags
     if (flags & F_BOLD) cv_glyph(&cv, x + 1, y, cp, color);
 }
 
+static void draw_image(const struct doc *d, const struct run *r, int y);
+
 static void draw_field(const struct doc *d, const struct run *r, int idx, int y) {
     const struct field *f = &d->fields[r->field];
     bool focus = r->field == focus_field;
@@ -1279,6 +1383,7 @@ static void draw_field(const struct doc *d, const struct run *r, int idx, int y)
 
 static void draw_run(const struct doc *d, const struct run *r, int oy, int idx) {
     int y = r->y - oy;
+    if (r->img >= 0) { draw_image(d, r, y); return; }
     if (r->field >= 0) {
         draw_field(d, r, idx, y);
         if (d->fields[r->field].type == FLD_TEXT) return;
@@ -1311,6 +1416,66 @@ static void draw_run(const struct doc *d, const struct run *r, int oy, int idx) 
     if (r->flags & F_STRIKE) cv_fill(&cv, r->x, y + 8 * r->scale, r->w, r->scale, r->color);
 }
 
+static void text_clip(int x, int y, const char *s, uint32_t color, int maxw);
+
+static int run_h(const struct run *r) { return r->img >= 0 ? r->h : LINE * r->scale; }
+
+// Kaynak resmi dw x dh'ye ölçekler (küçültürken blok ortalaması), saydamlığı beyaza karıştırır
+static uint32_t *scale_image(const uint32_t *src, int sw, int sh, int dw, int dh) {
+    uint32_t *d = malloc((size_t)dw * (size_t)dh * 4);
+    if (!d) return NULL;
+    for (int y = 0; y < dh; y++) {
+        int y0 = (int)((int64_t)y * sh / dh), y1 = (int)((int64_t)(y + 1) * sh / dh);
+        if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < dw; x++) {
+            int x0 = (int)((int64_t)x * sw / dw), x1 = (int)((int64_t)(x + 1) * sw / dw);
+            if (x1 <= x0) x1 = x0 + 1;
+            uint32_t r = 0, g = 0, b = 0, a = 0, n = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++) {
+                    uint32_t c = src[(size_t)yy * (size_t)sw + (size_t)xx], al = c >> 24;
+                    r += (c >> 16 & 0xFF) * al; g += (c >> 8 & 0xFF) * al; b += (c & 0xFF) * al; a += al; n++;
+                }
+            uint32_t white = 255 * (255 * n - a), den = 255 * n;   // saydam kısım beyaz
+            d[(size_t)y * (size_t)dw + (size_t)x] = (r + white) / den << 16 | (g + white) / den << 8 | (b + white) / den;
+        }
+    }
+    return d;
+}
+
+static void draw_image(const struct doc *d, const struct run *r, int y) {
+    struct image_ent *e = &d->imgs[r->img];
+    if (e->state == IMG_DONE && (e->sw != r->w || e->sh != r->h)) {   // bu boyuta ilk çizim: ölçekle
+        uint32_t *np = e->orig ? scale_image(e->orig, e->ow, e->oh, r->w, r->h)
+                     : e->px ? scale_image(e->px, e->sw, e->sh, r->w, r->h) : NULL;
+        if (np) {
+            free(e->px);
+            e->px = np; e->sw = r->w; e->sh = r->h;
+            free(e->orig);                                      // ölçekli hâli yeter (bellek)
+            e->orig = NULL;
+        }
+    }
+    if (e->state == IMG_DONE && e->px && e->sw == r->w) {
+        for (int row = 0; row < r->h; row++) {
+            int sy = y + row;
+            if (sy < TOP || sy >= H) continue;
+            int x0 = r->x < 0 ? 0 : r->x, x1 = r->x + r->w > PAGE_W ? PAGE_W : r->x + r->w;
+            if (x1 > x0) memcpy(cv.px + (size_t)sy * W + x0, e->px + (size_t)row * (size_t)r->w + (x0 - r->x), (size_t)(x1 - x0) * 4);
+        }
+        return;
+    }
+    // Yükleniyor / yüklenemedi: gri kutu, sığarsa açıklama
+    cv_fill(&cv, r->x, y, r->w, r->h, C_RULE);
+    if (r->w > 2 && r->h > 2) cv_fill(&cv, r->x + 1, y + 1, r->w - 2, r->h - 2, 0xF8F9FA);
+    if (r->h >= 16 && r->w >= 24) {
+        char tmp[200];
+        size_t n = r->len < sizeof tmp - 1 ? r->len : sizeof tmp - 1;
+        memcpy(tmp, d->pool + r->off, n); tmp[n] = 0;
+        if (e->state != IMG_FAIL && r->w >= 40 && r->h >= 40) copy(tmp, "...", sizeof tmp);
+        text_clip(r->x + 2, y + (r->h - 16) / 2, tmp, C_DIM, r->w - 4);
+    }
+}
+
 static void draw_page(struct tab *t) {
     cv_fill(&cv, 0, TOP, W, VIEW_H, C_PAGE);
     const struct doc *d = &t->doc;
@@ -1322,7 +1487,7 @@ static void draw_page(struct tab *t) {
     }
     for (int i = 0; i < d->nruns; i++) {
         const struct run *r = &d->runs[i];
-        if (r->y + LINE * r->scale < t->scroll || r->y > t->scroll + VIEW_H) continue;
+        if (r->y + run_h(r) < t->scroll || r->y > t->scroll + VIEW_H) continue;
         draw_run(d, r, oy, i);
     }
     // Kaydırma çubuğu
@@ -1590,7 +1755,7 @@ static void find_update(struct tab *t, bool jump) {
     if (!hay) return;
     for (int i = 0; i < t->doc.nruns; i++) {
         const struct run *r = &t->doc.runs[i];
-        if (r->field >= 0 && t->doc.fields[r->field].type == FLD_TEXT) continue;
+        if ((r->field >= 0 && t->doc.fields[r->field].type == FLD_TEXT) || r->img >= 0) continue;
         const char *p = t->doc.pool + r->off, *e = p + r->len;
         int hn = 0;
         while (p < e && hn < 1024) hay[hn++] = fold(utf8_next(&p));
@@ -1707,7 +1872,7 @@ static void click(int x, int y) {
             } else submit(t, f->form, r->field);
             return;
         }
-        if (r->link >= 0 && dy >= r->y && dy < r->y + LINE * r->scale && x >= r->x && x < r->x + r->w) {
+        if (r->link >= 0 && dy >= r->y && dy < r->y + run_h(r) && x >= r->x && x < r->x + r->w) {
             char u[URL_MAX];
             copy(u, t->doc.links[r->link], sizeof u);
             if (starts(u, "mailto:")) { snprintf(status, sizeof status, "E-posta bağlantısı: %s", u + 7); return; }
@@ -1791,6 +1956,121 @@ static int dump(const char *url) {
     return 0;
 }
 
+// ---- resim yükleme (arka planda, görünen ve yakınındakiler önce) ----------------------------------------
+
+static struct win_event pend[32];   // resim inerken gelen ve kaydırma olmayan olaylar: indirme kesilir, sonra işlenir
+static int npend;
+
+static bool img_progress(long got) {
+    (void)got;
+    struct tab *t = tabs[cur_tab];
+    struct win_event ev;
+    bool moved = false;
+    while (win_event(win, &ev, 0)) {
+        if (ev.type == EV_CLOSE) exit(0);
+        bool scroll_key = ev.type == EV_KEY && (ev.a == TUS_ASAGI || ev.a == TUS_YUKARI || ev.a == TUS_SAYFA_ASAGI
+                          || ev.a == TUS_SAYFA_YUKARI) && !editing && focus_field < 0 && !finding;
+        if (ev.type == EV_WHEEL) scroll_to(t, t->scroll + ev.c * 3 * LINE);
+        else if (scroll_key) {
+            int d = ev.a == TUS_ASAGI ? 40 : ev.a == TUS_YUKARI ? -40 : ev.a == TUS_SAYFA_ASAGI ? VIEW_H - 40 : 40 - VIEW_H;
+            scroll_to(t, t->scroll + d);
+        } else {
+            if (npend < 32) pend[npend++] = ev;
+            return false;
+        }
+        moved = true;
+    }
+    if (moved) draw();
+    return true;
+}
+
+// Boyutu bilinmeyen resimler gelince sayfa yeniden dizilir (resim girdileri ve kaynak korunur)
+static void relayout(struct tab *t) {
+    struct doc nd = { 0 };
+    nd.imgs = t->doc.imgs; nd.nimgs = t->doc.nimgs; nd.cimgs = t->doc.cimgs;
+    nd.src = t->doc.src; nd.srclen = t->doc.srclen;
+    t->doc.imgs = NULL; t->doc.nimgs = t->doc.cimgs = 0; t->doc.src = NULL;
+    for (int i = 0; i < nd.nimgs; i++) nd.imgs[i].alt_sized = false;
+    char base[URL_MAX];
+    copy(base, t->doc.base, sizeof base);
+    copy(nd.base, base, sizeof nd.base);
+    layout(&nd, nd.src, nd.srclen, base, PAGE_W, t->doc.plain);
+    doc_free(&t->doc);
+    t->doc = nd;
+    focus_field = -1;
+    scroll_to(t, t->scroll);
+    if (finding) find_update(t, false);
+}
+
+// Sıradaki resmi yükler; true: bir şey değişti (çizilmeli)
+static bool load_next_image(struct tab *t) {
+    struct doc *d = &t->doc;
+    int best = -1, best_dist = 1 << 30;
+    for (int i = 0; i < d->nruns; i++) {
+        const struct run *r = &d->runs[i];
+        if (r->img < 0 || d->imgs[r->img].state != IMG_WAIT) continue;
+        int top = r->y, bot = r->y + r->h, dist;
+        if (bot >= t->scroll && top <= t->scroll + VIEW_H) dist = 0;           // görünüyor
+        else if (top > t->scroll + VIEW_H) dist = top - (t->scroll + VIEW_H);  // aşağıda
+        else dist = t->scroll - bot + VIEW_H / 2;                              // yukarıda (sonra)
+        if (dist < best_dist && dist < 2 * VIEW_H) { best_dist = dist; best = r->img; }
+    }
+    if (best < 0) return false;
+    struct image_ent *e = &d->imgs[best];
+    char cur[URL_MAX];
+    copy(cur, e->url, sizeof cur);
+    struct http_response r;
+    bool got = false;
+    net_progress = img_progress;
+    for (int hop = 0; hop < 4; hop++) {
+        char req[URL_MAX * 3];
+        url_for_request(cur, req, sizeof req);
+        if (http_get(req, &r, false) < 0) break;
+        char loc[URL_MAX];
+        if (r.status >= 300 && r.status < 400 && header(r.raw, r.body, "location", loc, sizeof loc)) {
+            char next[URL_MAX];
+            resolve(cur, loc, next, sizeof next);
+            copy(cur, next, sizeof cur);
+            http_free(&r);
+            continue;
+        }
+        got = true;
+        break;
+    }
+    net_progress = NULL;
+    if (npend) { if (got) http_free(&r); return false; }      // kullanıcı bir şey yaptı: sonra yeniden denenir
+    struct anka_image im;
+    if (!got || r.status >= 400 || !image_decode((const uint8_t *)r.body, r.len, &im, 2048u * 2048u)) {
+        if (got) http_free(&r);
+        e->state = IMG_FAIL;
+        return true;
+    }
+    http_free(&r);
+    if (im.w > 1200) {                                          // büyük resim: sayfa genişliğine indir (bellek)
+        int nw = 1200, nh = im.h * 1200 / im.w;
+        if (nh < 1) nh = 1;
+        uint32_t *sp = scale_image(im.px, im.w, im.h, nw, nh);
+        if (sp) {
+            free(im.px);
+            for (size_t i = 0; i < (size_t)nw * (size_t)nh; i++) sp[i] |= 0xFF000000u;   // artık opak
+            im.px = sp; im.w = nw; im.h = nh;
+        }
+    }
+    e->orig = im.px; e->ow = im.w; e->oh = im.h;
+    e->state = IMG_DONE;
+    if (e->alt_sized) relayout(t);
+    return true;
+}
+
+static bool images_waiting(struct tab *t) {
+    for (int i = 0; i < t->doc.nruns; i++) {
+        const struct run *r = &t->doc.runs[i];
+        if (r->img >= 0 && t->doc.imgs[r->img].state == IMG_WAIT && r->y < t->scroll + 3 * VIEW_H && r->y + r->h > t->scroll - 2 * VIEW_H)
+            return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
     http_user_agent = "Boru/0.1 (AnkaOS; x86_64)";     // kendini olduğu gibi tanıtır
     if (argc > 2 && !strcmp(argv[1], "-m")) {
@@ -1808,7 +2088,11 @@ int main(int argc, char **argv) {
     draw();
     for (;;) {
         struct win_event ev;
-        if (!win_event(win, &ev, 1000)) continue;
+        if (npend) { ev = pend[0]; memmove(pend, pend + 1, (size_t)(--npend) * sizeof *pend); }
+        else if (!win_event(win, &ev, images_waiting(tabs[cur_tab]) ? 0 : 1000)) {
+            if (images_waiting(tabs[cur_tab]) && load_next_image(tabs[cur_tab])) draw();
+            continue;
+        }
         if (ev.type == EV_CLOSE) return 0;
         struct tab *t = tabs[cur_tab];
         int before = cur_tab, before_n = ntabs;

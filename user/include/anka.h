@@ -309,3 +309,8 @@ int utf8_put(char *out, uint32_t cp);                                           
 #define RENK_MAVI    0x4CC9F0
 #define RENK_SOLUK   0x8D8B85
 #define RENK_SARI    0xFFD166
+
+// ---- resim çözme (user/lib/resimcoz.c): PNG, JPEG (temel), BMP, PPM ----
+struct anka_image { int w, h; uint32_t *px; const char *fmt; };   // px: 0xAARRGGBB satır satır (A = 255 opak)
+bool image_decode(const uint8_t *d, size_t n, struct anka_image *im, uint32_t max_pixels);   // max 0: 4096x4096
+const char *image_error(void);

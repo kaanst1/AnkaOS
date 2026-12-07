@@ -1340,6 +1340,13 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         f.write("<title>Sonuç</title>" + "".join(f"<p>sonuç satırı {i}</p>" for i in range(200)))
     with open(os.path.join(www, "buyuk.bin"), "wb") as f:      # 1 MiB'lık recv sınırı: eskiden 2 MiB'ta kesiliyordu
         f.write(os.urandom(3_000_000))
+    from PIL import Image
+    Image.new("RGB", (160, 100), (230, 20, 20)).save(os.path.join(www, "kirmizi.jpg"), "JPEG", quality=90)
+    Image.new("RGBA", (120, 80), (20, 40, 230, 255)).save(os.path.join(www, "mavi.png"))
+    with open(os.path.join(www, "resimler.html"), "w", encoding="utf-8") as f:
+        f.write('<title>Resimler</title><p>Önce <img src="kirmizi.jpg" width="160" height="100" alt="kırmızı"> sonra</p>'
+                '<p><a href="index.html"><img src="/mavi.png" alt="mavi"></a> <img src="yok.png" alt="kayıp"></p>'
+                '<p><img src="x.svg" alt="vektör"> <img src="iz.gif" width="1" height="1"></p>')
     with open(os.path.join(www, "eski.html"), "wb") as f:
         f.write("<p>Türkçe şğıİ eski kodlama</p>".encode("cp1254"))
     srv = FileServer(www)
@@ -1372,6 +1379,10 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         expect_in(f"Adres: {base}/alt/", out)
         expect_in("Dizin sayfası", out)
         expect_in("3000000 bayt", vm.run(f"getir {base}/buyuk.bin /tmp/buyuk", 60))
+        out = vm.run(f"boru -m {base}/resimler.html", 30)
+        expect(re.search(r"Önce \[kırmızı\] {10,}sonra", out), f"resim kutusu 160 px yer kaplamalı:\n{out}")
+        expect_in("[mavi][1] [kayıp]", out)
+        expect_in("[vektör]", out)
         expect_in("Türkçe şğıİ eski kodlama", vm.run(f"boru -m {base}/eski.html", 30))
         expect_in("Bu siteye ulaşılamıyor", vm.run("boru -m http://10.0.2.2:1/", 30))
         expect_in("Börü", vm.run("boru -m boru:yeni", 30))
@@ -1408,6 +1419,18 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         a = Image.open(before).convert("L").crop((170, 160, 1180, 700)).tobytes()
         b = Image.open(after).convert("L").crop((170, 160, 1180, 700)).tobytes()
         expect(a != b, "fare tekerleği sayfayı kaydırmadı")
+        # Resimler: JPEG (boyutlu) ve PNG (boyutsuz: gelince sayfa yeniden dizilir) arka planda yüklenir
+        vm.send("\x0c")
+        time.sleep(0.3)
+        vm.send(f"{base}/resimler.html\n")
+        time.sleep(5)
+        px = list(Image.open(vm.screenshot("resimler")).convert("RGB").get_flattened_data())
+        red = sum(1 for p in px if p[0] > 200 and p[1] < 60 and p[2] < 60)
+        blue = sum(1 for p in px if p[2] > 200 and p[0] < 60 and p[1] < 80)
+        expect(15000 <= red <= 16500, f"JPEG görünmüyor ({red} kırmızı piksel, 16000 beklenirdi)")
+        expect(9000 <= blue <= 9800, f"PNG görünmüyor ({blue} mavi piksel, 9600 beklenirdi)")
+        expect(any(r.startswith("/yok.png") for r in srv.requests), "kayıp resim istenmedi")
+        expect(not any(".svg" in r or ".gif" in r for r in srv.requests), f"SVG / iz pikseli istenmemeliydi: {srv.requests}")
     finally:
         srv.close()
 
@@ -1599,11 +1622,45 @@ def resim(t):
         f.write(open(os.path.join(src, "rgb.png"), "rb").read()[:400])
     subprocess.run(["mcopy", "-i", img, os.path.join(src, "bozuk.png"), "::/bozuk.png"], check=True)
 
+    # JPEG (kayıplı: özet yerine 4x4 ızgara ortalamaları Pillow'unkiyle ±4 içinde)
+    jpegs = {"j420.jpg": dict(quality=85, subsampling=2), "j444.jpg": dict(quality=92, subsampling=0),
+             "j422.jpg": dict(quality=75, subsampling=1), "jgri.jpg": dict(quality=80),
+             "jrst.jpg": dict(quality=85, subsampling=2, restart_marker_blocks=3),
+             "jprog.jpg": dict(quality=85, progressive=True)}
+    grids = {}
+    for name, kw in jpegs.items():
+        im = base.convert("L") if name == "jgri.jpg" else base
+        try:
+            im.save(os.path.join(src, name), "JPEG", **kw)
+        except TypeError:                                      # eski Pillow: yeniden başlatma seçeneği yok
+            kw.pop("restart_marker_blocks", None)
+            im.save(os.path.join(src, name), "JPEG", **kw)
+        subprocess.run(["mcopy", "-i", img, os.path.join(src, name), "::/" + name], check=True)
+        dec = Image.open(os.path.join(src, name)).convert("RGB")
+        cells = []
+        for gy in range(4):
+            for gx in range(4):
+                box = dec.crop((173 * gx // 4, 97 * gy // 4, 173 * (gx + 1) // 4, 97 * (gy + 1) // 4))
+                px = list(box.get_flattened_data())
+                cells.append(tuple(sum(p[k] for p in px) // len(px) for k in range(3)))
+        grids[name] = cells
+
     vm = t.vm(ahci=blank_disk(t.path("disk.img"), 64), ahci2=img)
     vm.boot()
     for name, h in expected.items():
         out = vm.run(f"resim -b /fat/{name}", 30)
         expect_in(f"173x97 özet {h}", out, f"resim -b {name}")
+    for name, cells in grids.items():
+        out = vm.run(f"resim -b /fat/{name}", 30)
+        if name == "jprog.jpg":
+            expect_in("progresif", out)
+            continue
+        expect_in("JPEG 173x97", out, f"resim -b {name}")
+        m = re.search(r"ızgara((?: \d+,\d+,\d+){16})", out)
+        expect(m, f"{name}: ızgara satırı yok:\n{out}")
+        got = [tuple(int(v) for v in c.split(",")) for c in m.group(1).split()]
+        worst = max(abs(a - b) for g, e in zip(got, cells) for a, b in zip(g, e))
+        expect(worst <= 4, f"{name}: renkler Pillow'dan {worst} farklı\n bizim: {got}\n pillow: {cells}")
     expect_in("bozuk", vm.run("resim -b /fat/bozuk.png", 30))
     # Örnek resim (rootfs) pencerede açılır
     out = vm.run("resim -b /belgeler/resimler/gun_batimi.png", 30)

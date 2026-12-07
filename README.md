@@ -120,10 +120,11 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
   tıklanabilir bağlantılar ve `#bölüm` atlamaları, **formlar** (kutuya tıkla ya da Tab, yaz, Enter; GET ile gönderilir:
   Vikipedi'nin kendi arama kutusu çalışır), **Ctrl+F sayfada bul** (aksan duyarsız), fare tekerleği, yönlendirme takibi, yüklerken donmaz (eski sayfa
   kaydırılabilir, ilerleme KB olarak görünür, Esc ya da X durdurur),
-  UTF-8/Windows-1254. HTML'i betik ve CSS olmadan dizer (başlık, paragraf, liste, alıntı, pre/code, tablo satırı,
-  kalın/eğik/altı çizili; menüler (`<nav>`) tek satıra toplanır). `boru -m adres` sayfayı terminale metin olarak yazar.
-- `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), BMP (24/32 bit),
-  PPM; +/- yakınlaştır, 0 sığdır, oklar kaydır, PgDn/PgUp klasördeki sonraki resim. Örnek: `/belgeler/resimler/gun_batimi.png`.
+  UTF-8/Windows-1254, **resimler** (PNG/JPEG; görünenler önce, arka planda yüklenir, sayfa kaydırılabilir kalır).
+  HTML'i betik ve CSS olmadan dizer (başlık, paragraf, liste, alıntı, pre/code, tablo satırı,
+  kalın/eğik/altı çizili; menüler (`<nav>`, açılır listeler) tek paragrafa toplanır). `boru -m adres` sayfayı terminale metin olarak yazar.
+- `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), **JPEG** (temel; kendi
+  çözücüsü, tamsayı IDCT), BMP (24/32 bit), PPM (çözücüler `user/lib/resimcoz.c`, Börü ile ortak); +/- yakınlaştır, 0 sığdır, oklar kaydır, PgDn/PgUp klasördeki sonraki resim. Örnek: `/belgeler/resimler/gun_batimi.png`.
 - `piyano`: iki oktav piyano (fare ya da a s d f g h j k l ş i / w e t y u o p).
 - `cal <dosya.wav>`: WAV çalar (8/16 bit, mono/stereo, her örnekleme hızı); örnek: `cal /sistem/ses/ornek.wav`.
 - `hesap`: hesap makinesi (fare ya da klavye; 6 ondalık basamak, binlik ayırıcı, taşma kontrolü).
@@ -256,7 +257,8 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `kernel/src/serial.c` | COM1 seri port: log çıkışı + konsol girişi (UTF-8, ok tuşları) |
 | `tools/anka_test.py` | Otomatik test paketi (`make test`) |
 | `kernel/src/settings.c` | Kalıcı ayarlar (`/sistem/ayarlar.txt`, `ayar` komutu, `SYS_SETTING`) |
-| `user/lib/http.c` | HTTP/HTTPS GET + SHA-256 (`getir` ve `kur` ortak) |
+| `user/lib/http.c` | HTTP/HTTPS GET + SHA-256 (`getir`, `kur`, Börü ortak; `net_progress` bekleme kancası) |
+| `user/lib/resimcoz.c` | Resim çözücüler: PNG, JPEG (temel), BMP, PPM (`resim` ve Börü ortak) |
 | `user/lib/zamanlama.c` | Zamanlanmış görevler: cron ayrıştırma, sonraki zaman, görev dosyası (`zamanla` ve Ayarlar ortak) |
 | `paketler/` | `kur` ile kurulan programlar: kaynak (`kaynak/`), ikili dosyalar, `dizin.txt` (`make paketler`) |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
@@ -342,7 +344,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek: programlar tüm çekirdeklerde (BKL, çekirdek başına GDT/TSS, tick IPI'ları), `coklu`, `yuk`
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
-- [x] Web tarayıcısı: Börü (sekmeler, adres çubuğu, geçmiş, HTML dizgisi, formlar, sayfada bul)
+- [x] Web tarayıcısı: Börü (sekmeler, adres çubuğu, geçmiş, HTML dizgisi, formlar, sayfada bul, resimler)
 - [x] Fare tekerleği (PS/2 IntelliMouse ve USB): Börü, Düzenle, Dosyalar
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden

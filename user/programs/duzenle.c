@@ -142,7 +142,7 @@ static void load(void) {
 
 static bool save(void) {
     size_t total = 0;
-    for (int i = 0; i < nlines; i++) total += (size_t)L[i].len * 3 + 1;
+    for (int i = 0; i < nlines; i++) total += (size_t)L[i].len * 4 + 1;   // UTF-8: en fazla 4 bayt
     char *buf = malloc(total + 1);
     if (!buf) { set_msg("Bellek yetersiz"); return false; }
     size_t p = 0;
