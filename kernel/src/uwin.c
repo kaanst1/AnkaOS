@@ -38,6 +38,10 @@ static void on_mouse(struct window *w, int64_t x, int64_t y, uint8_t buttons, in
     push(w->data, (struct uwin_event){ t, (int32_t)x, (int32_t)y, buttons });
 }
 
+static void on_wheel(struct window *w, int64_t x, int64_t y, int delta) {
+    push(w->data, (struct uwin_event){ UWIN_EV_WHEEL, (int32_t)x, (int32_t)y, delta });
+}
+
 struct uwin *uwin_create(struct task *owner, int64_t w, int64_t h, const char *title) {
     if (w < 16 || h < 16 || w > 1200 || h > 740) return NULL;
     struct uwin *u = kzalloc(sizeof *u);
@@ -49,6 +53,7 @@ struct uwin *uwin_create(struct task *owner, int64_t w, int64_t h, const char *t
         u->win->data = u;
         u->win->on_close = on_close;
         u->win->on_mouse = on_mouse;
+        u->win->on_wheel = on_wheel;
         surf_fill(u->win->client, 0, 0, w, h, 0x000000);
         wm_flush();
     }

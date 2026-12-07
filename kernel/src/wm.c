@@ -347,6 +347,17 @@ static void click(int64_t x, int64_t y) {
     }
 }
 
+void wm_wheel(int delta) {
+    if (!delta) return;
+    int64_t x = mouse_x, y = mouse_y;
+    for (int i = zcount - 1; i >= 0; i--) {
+        struct window *w = z[i];
+        if (!w->visible || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
+        if (w->on_wheel && y >= w->y + WM_TITLE_H) w->on_wheel(w, x - w->x - 1, y - w->y - WM_TITLE_H, delta);
+        return;
+    }
+}
+
 void wm_mouse(int64_t x, int64_t y, uint8_t buttons) {
     bool left = buttons & MOUSE_LEFT, was_left = mouse_buttons & MOUSE_LEFT;
 

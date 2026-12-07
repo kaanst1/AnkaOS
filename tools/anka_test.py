@@ -313,15 +313,23 @@ def online():
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    requests = None                  # FileServer'ın istek listesi (yol + sorgu)
+
     def log_message(self, *a):
         pass
+
+    def do_GET(self):
+        if self.requests is not None:
+            self.requests.append(self.path)
+        super().do_GET()
 
 
 class FileServer:
     """Mac'te geçici HTTP sunucusu: QEMU içinden http://10.0.2.2:<port>/ adresinden erişilir."""
 
     def __init__(self, root):
-        handler = functools.partial(QuietHandler, directory=root)
+        self.requests = []
+        handler = functools.partial(type("H", (QuietHandler,), {"requests": self.requests}), directory=root)
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -1296,8 +1304,12 @@ def tarayici(t):
     os.makedirs(os.path.join(www, "alt"))
     with open(os.path.join(www, "index.html"), "w", encoding="utf-8") as f:
         f.write("""<!DOCTYPE html><html><head><title>Deneme &amp; Sayfa</title>
-<style>body { color: red }</style><script>var x = "<b>gizli</b>";</script></head>
-<body><h1>Merhaba Dünya</h1>
+<style>body { color: red }</style><script>var x = "<b>betikici</b>";</script></head>
+<body><nav><ul><li><a href="/menu1">Menü1</a></li><li><a href="/menu2">Menü2</a></li></ul></nav>
+<h1>Merhaba Dünya</h1>
+<form action="/ara.html?eski=1" method="get"><input type="hidden" name="k" value="1">
+<input type="text" name="q" placeholder="Ara" size="12"><input type="checkbox" name="c" checked>
+<button type="submit" name="b" value="x">Git</button></form>
 <p>Bu bir   <b>kalın</b> ve <i>eğik</i>
 metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
 <ul><li>bir</li><li>iki <a href="alt/sayfa.html">alt sayfa</a></li></ul>
@@ -1312,6 +1324,8 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         f.write('<title>Alt</title><p>Alt sayfa. <a href="../index.html">geri</a> <a href="/alt/">dizin</a></p>')
     with open(os.path.join(www, "alt", "index.html"), "w", encoding="utf-8") as f:
         f.write("<title>Dizin</title><h2>Dizin sayfası</h2>")
+    with open(os.path.join(www, "ara.html"), "w", encoding="utf-8") as f:
+        f.write("<title>Sonuç</title>" + "".join(f"<p>sonuç satırı {i}</p>" for i in range(200)))
     with open(os.path.join(www, "eski.html"), "wb") as f:
         f.write("<p>Türkçe şğıİ eski kodlama</p>".encode("cp1254"))
     srv = FileServer(www)
@@ -1322,18 +1336,21 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         out = vm.run(f"boru -m {base}/index.html", 30)
         expect_in("Başlık: Deneme & Sayfa", out)
         expect_in("Merhaba Dünya", out)
+        expect_in("Menü1[1] | Menü2[2]", out)                   # menü tek satır
+        expect_in("[Ara_________] Git", out)
+        expect_in(f"Form 1: GET {base}/ara.html?eski=1\n   gizli k=1\n   kutu q=\n   gizli c=on\n   düğme b=x", out)
         expect_in("Bu bir kalın ve eğik metin; <etiket> İstanbul ç - \"tırnak\" cafe", out)
-        expect("gizli" not in out and "görünmez" not in out and "color" not in out and "saklı" not in out,
+        expect("betikici" not in out and "görünmez" not in out and "color" not in out and "saklı" not in out,
                f"betik/stil/yorum/gizli öğe görünmemeli:\n{out}")
         expect_in("görünür", out)
-        expect_in("iki alt sayfa[1]", out)
+        expect_in("iki alt sayfa[3]", out)
         expect_in("1. ilk", out)
         expect_in("2. ikinci", out)
         expect_in("satır 1\n  girintili", out)              # pre: girinti korunur
         expect_in("Ad   Değer", out)
         expect_in("Son\n", out)
-        expect_in(f"[1] {base}/alt/sayfa.html", out)
-        expect_in("[2] https://ornek.com/x?a=1&b=2", out)
+        expect_in(f"[3] {base}/alt/sayfa.html", out)
+        expect_in("[4] https://ornek.com/x?a=1&b=2", out)
         out = vm.run(f"boru -m {base}/alt/sayfa.html", 30)
         expect_in(f"[1] {base}/index.html", out)
         expect_in(f"[2] {base}/alt/", out)
@@ -1348,8 +1365,24 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         vm.run(f"boru {base}/index.html &")
         time.sleep(3)
         img = Image.open(vm.screenshot("boru")).convert("RGB")
-        white = sum(1 for p in img.getdata() if p == (255, 255, 255))
+        white = sum(1 for p in img.get_flattened_data() if p == (255, 255, 255))
         expect(white > 300000, f"tarayıcı sayfası görünmüyor ({white} beyaz piksel)")
+        # Form: Tab ile kutuya geç, yaz, Enter -> GET /ara.html?k=1&q=anka+os&c=on (sorgu eylemdekinin yerine)
+        vm.monitor("sendkey tab", 0.3)
+        vm.sendkeys("anka os\n")
+        time.sleep(3)
+        expect(any(r.startswith("/ara.html?k=1&q=anka+os&c=on") for r in srv.requests), f"form gönderilmedi: {srv.requests}")
+        # Tekerlek: form sonucu uzun bir sayfa
+        before = vm.screenshot("tekerlek0")
+        # İmleç açılıştan beri ekranın ortasında = sayfanın üstünde (QEMU'nun PS/2 kuyruğu 16 bayt: büyük
+        # mouse_move'ların artığı sonraki harekete eklendiği için imleci hiç oynatmıyoruz)
+        for _ in range(3):
+            vm.monitor("mouse_move 0 0 -1", 0.2)               # tekerlek aşağı
+        time.sleep(1)
+        after = vm.screenshot("tekerlek1")
+        a = Image.open(before).convert("L").crop((170, 160, 1180, 700)).tobytes()
+        b = Image.open(after).convert("L").crop((170, 160, 1180, 700)).tobytes()
+        expect(a != b, "fare tekerleği sayfayı kaydırmadı")
     finally:
         srv.close()
 

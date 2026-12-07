@@ -9,6 +9,7 @@
 #define UWIN_EV_UP    3
 #define UWIN_EV_MOVE  4
 #define UWIN_EV_CLOSE 5     // kapat düğmesine basıldı
+#define UWIN_EV_WHEEL 6     // a = x, b = y, c = adım (pozitif: aşağı)
 
 struct uwin_event { uint32_t type; int32_t a, b, c; };
 

@@ -351,7 +351,7 @@ bool ui_mouse_init(void) {
 void ui_poll(void) {
     gui_lock();
     struct mouse_state m;
-    if (mouse_poll(&m)) wm_mouse(m.x, m.y, m.buttons);
+    if (mouse_poll(&m)) { wm_mouse(m.x, m.y, m.buttons); wm_wheel(m.wheel); }
     uwin_route_keys();          // öndeki pencere bir programınsa tuşlar ona
 
     if (bg && wall_pending >= 0) {

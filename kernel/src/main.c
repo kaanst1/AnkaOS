@@ -17,6 +17,7 @@
 #include "shell.h"
 #include "ai.h"
 #include "ui.h"
+#include "mouse.h"
 #include "mm.h"
 #include "sched.h"
 #include "vfs.h"
@@ -291,7 +292,7 @@ void kmain(void) {
     timer_sleep_ms(10); // timer gerçekten tıklıyor mu?
     klog_ok("PIT timer: %u Hz, %lu tick sayıldı", TIMER_HZ, timer_ticks());
     klog_ok("PS/2 klavye hazır (düzen: Türkçe Q)");
-    if (mouse) klog_ok("PS/2 fare hazır (pencereleri sürükle, üst çubuktan uygulama aç)");
+    if (mouse) klog_ok("PS/2 fare hazır%s (pencereleri sürükle, üst çubuktan uygulama aç)", mouse_has_wheel() ? ", tekerlekli" : "");
     else klog_warn("PS/2 fare bulunamadı");
 
     smp_init(mp_request.response);

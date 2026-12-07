@@ -1,6 +1,6 @@
 // PS/2 fare sürücüsü (8042 denetleyicisinin ikinci kanalı, IRQ12).
 //
-// Fare her harekette 3 baytlık paket yollar:
+// Fare her harekette 3 baytlık paket yollar (tekerlekli "IntelliMouse" kipinde 4: bayt 3 = tekerlek):
 //   bayt 0: düğmeler (bit 0-2), her zaman 1 olan bit 3, X/Y işaret bitleri (4, 5), taşma (6, 7)
 //   bayt 1: X hareketi, bayt 2: Y hareketi (9 bitlik işaretli sayının alt 8 biti)
 // Kesme işleyicisi sadece konumu günceller; çizimi ana akış (ui_poll) yapar.
@@ -17,9 +17,11 @@
 static volatile int64_t mx, my;
 static volatile uint8_t mbuttons;
 static volatile bool changed;
+static volatile int mwheel;
+static int packet_len = 3;
 static int64_t max_x, max_y;
 
-static uint8_t packet[3];
+static uint8_t packet[4];
 static volatile uint64_t bytes_seen, bytes_dropped, packets_ok;
 static int packet_idx;
 
@@ -59,7 +61,7 @@ static void mouse_irq(struct interrupt_frame *frame) {
     // Senkron: ilk baytın 3. biti her zaman 1; değilse paketin ortasındayız, at.
     if (packet_idx == 0 && !(b & 0x08)) { bytes_dropped++; return; }
     packet[packet_idx++] = b;
-    if (packet_idx < 3) return;
+    if (packet_idx < packet_len) return;
     packet_idx = 0;
 
     uint8_t flags = packet[0];
@@ -77,6 +79,7 @@ static void mouse_irq(struct interrupt_frame *frame) {
     mx = nx;
     my = ny;
     mbuttons = flags & 0x07;
+    if (packet_len == 4) mwheel += (int8_t)(packet[3] << 4) >> 4;   // alt 4 bit, işaretli
     changed = true;
 }
 
@@ -97,6 +100,12 @@ bool mouse_init(uint32_t screen_w, uint32_t screen_h) {
     outb(PS2_DATA, cfg);
 
     if (!mouse_cmd(0xF6)) return false;   // varsayılan ayarlar
+    // Tekerlek: örnekleme hızı 200, 100, 80 dizisi IntelliMouse kipini açar; kimlik 3 olur
+    if (mouse_cmd(0xF3) && mouse_cmd(200) && mouse_cmd(0xF3) && mouse_cmd(100) && mouse_cmd(0xF3) && mouse_cmd(80)
+        && mouse_cmd(0xF2) && wait_read()) {
+        uint8_t id = inb(PS2_DATA);
+        if (id == 3 || id == 4) packet_len = 4;
+    }
     if (!mouse_cmd(0xF4)) return false;   // veri akışını başlat
 
     while (inb(PS2_STATUS) & 0x01) inb(PS2_DATA); // artık baytları at
@@ -113,9 +122,13 @@ bool mouse_poll(struct mouse_state *out) {
     out->x = mx;
     out->y = my;
     out->buttons = mbuttons;
+    out->wheel = mwheel;
+    mwheel = 0;
     if (flags & 0x200) irq_enable();      // önceden açıksa geri aç
     return true;
 }
+
+bool mouse_has_wheel(void) { return packet_len == 4; }
 
 void mouse_debug(uint64_t *seen, uint64_t *dropped, uint64_t *packets) {
     *seen = bytes_seen;
@@ -124,7 +137,7 @@ void mouse_debug(uint64_t *seen, uint64_t *dropped, uint64_t *packets) {
 }
 
 // USB fare: göreli hareket (dy ekranda aşağı pozitif) ve düğmeler
-void mouse_inject(int dx, int dy, uint8_t buttons) {
+void mouse_inject(int dx, int dy, int wheel, uint8_t buttons) {
     uint64_t f = irq_save();
     int64_t nx = mx + dx, ny = my + dy;
     if (nx < 0) nx = 0;
@@ -134,6 +147,7 @@ void mouse_inject(int dx, int dy, uint8_t buttons) {
     mx = nx;
     my = ny;
     mbuttons = buttons & 0x07;
+    mwheel += wheel;
     changed = true;
     irq_restore(f);
 }

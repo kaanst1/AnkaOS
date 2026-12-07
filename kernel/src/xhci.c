@@ -257,7 +257,8 @@ static void keyboard_repeat(struct hid_ep *e) {
 static void mouse_report(const uint8_t *r, uint32_t len) {
     if (len < 3) return;
     mouse_reports++;
-    mouse_inject((int8_t)r[1], (int8_t)r[2], r[0]);
+    // 4. bayt (varsa) tekerlek: HID'de pozitif = yukarı, bizde pozitif = aşağı
+    mouse_inject((int8_t)r[1], (int8_t)r[2], len >= 4 ? -(int8_t)r[3] : 0, r[0]);
 }
 
 static void hid_queue(struct usb_dev *d, struct hid_ep *e) {

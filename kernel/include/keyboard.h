@@ -13,6 +13,8 @@
 #define KEY_DELETE 0xE006
 #define KEY_PGUP   0xE007
 #define KEY_PGDN   0xE008
+#define KEY_SHIFT_TAB 0xE009
+#define KEY_CTRL_TAB  0xE00A
 // Ctrl+harf -> 1..26 (Ctrl+C = 3, Ctrl+L = 12)
 
 enum kbd_layout { KBD_LAYOUT_TR_Q, KBD_LAYOUT_US };

@@ -4,7 +4,7 @@
 //   boru -m adres       sayfayı metin olarak yazar (pencere açmaz; testler ve terminal için)
 // Adres çubuğu: "https://...", "http://...", "/yol/dosya.html" (yerel dosya), "boru:yeni",
 // "boru:yardim"; nokta içeren tek kelime https:// ile açılır, diğerleri Vikipedi'de aranır.
-// Tuşlar: Ctrl+L adres, Ctrl+T yeni sekme, Ctrl+W sekmeyi kapat, Ctrl+R yenile, Tab sonraki sekme,
+// Tuşlar: Ctrl+L adres, Ctrl+F sayfada bul, Ctrl+T yeni sekme, Ctrl+W sekmeyi kapat, Ctrl+R yenile, Ctrl+Tab sonraki sekme, Tab form kutuları,
 // Backspace geri, oklar/PgUp/PgDn/boşluk/Home/End kaydırır.
 #include "anka.h"
 #include "font.h"      // font_glyph (eğik yazı için glif bitleri)
@@ -72,7 +72,12 @@ static int chars(const char *s, size_t n) {
 // ---- belge: dizilmiş sayfa -------------------------------------------------------------
 enum { F_BOLD = 1, F_ULINE = 2, F_CODE = 4, F_ITALIC = 8, F_STRIKE = 16 };
 
-struct run { int x, y, w, scale; uint32_t color; uint8_t flags; int link; size_t off, len; };
+struct run { int x, y, w, scale; uint32_t color; uint8_t flags; int link; size_t off, len; int field; };
+// Form alanları: yazı kutusu (metni sayfa çizilirken alandan alınır), gizli alan, gönder düğmesi
+enum { FLD_TEXT, FLD_HIDDEN, FLD_SUBMIT };
+struct form { char action[URL_MAX]; bool post; };
+struct field { int form, type; char name[64]; char value[256]; char hint[64]; };
+struct anchor { char id[64]; int y; };
 struct rect { int x, y, w, h; uint32_t color; };
 
 struct doc {
@@ -80,6 +85,9 @@ struct doc {
     struct run *runs; int nruns, cruns;
     struct rect *rects; int nrects, crects;
     char **links; int nlinks, clinks;
+    struct form *forms; int nforms, cforms;
+    struct field *fields; int nfields, cfields;
+    struct anchor *anchors; int nanchors, canchors;
     int height;
     char title[128];
 };
@@ -87,7 +95,7 @@ struct doc {
 static void doc_free(struct doc *d) {
     free(d->pool); free(d->runs); free(d->rects);
     for (int i = 0; i < d->nlinks; i++) free(d->links[i]);
-    free(d->links);
+    free(d->links); free(d->forms); free(d->fields); free(d->anchors);
     memset(d, 0, sizeof *d);
 }
 
@@ -374,6 +382,10 @@ struct lay {
     int quote_y[MAX_DEPTH], nquote;
     int cur;                    // uzatılan run (-1: yok)
     bool in_title, row_first;
+    int form, button;           // açık form / düğme alanı (-1: yok)
+    int nav;                    // <nav> içi: bloklar tek satırda, '|' ile ayrılır
+    bool sep;                   // son eklenen ayırıcıydı
+    bool want_bullet;           // <li> açıldı: madde işareti ilk içerikle birlikte çizilir
     char base[URL_MAX];
     char title[128]; size_t tlen;
 };
@@ -417,8 +429,11 @@ static void start_content(struct lay *l) {
 }
 
 // Kelime (UTF-8, çevrilmiş) ekler; önünde boşluk gerekiyorsa ekler, sığmazsa alt satıra geçer
+static void bullet(struct lay *l);
+
 static void word(struct lay *l, const char *w, size_t n) {
     if (!n) return;
+    if (l->want_bullet) { l->want_bullet = false; bullet(l); }
     int sc = scale_of(l);
     int cw = 8 * sc;
     int ww = chars(w, n) * cw;
@@ -431,7 +446,7 @@ static void word(struct lay *l, const char *w, size_t n) {
     int link = l->nlink ? l->link[l->nlink - 1] : -1;
     struct doc *d = l->d;
     struct run *r = l->cur >= 0 ? &d->runs[l->cur] : NULL;
-    if (r && r->color == color && r->flags == flags && r->link == link && r->scale == sc && r->x + r->w == l->x
+    if (r && r->color == color && r->flags == flags && r->link == link && r->field == l->button && r->scale == sc && r->x + r->w == l->x
         && r->off + r->len == d->plen) {
         if (sp) { pool_add(d, " ", 1); r->len++; r->w += cw; l->x += cw; }
         pool_add(d, w, n);
@@ -444,12 +459,13 @@ static void word(struct lay *l, const char *w, size_t n) {
         if (!nr) return;
         d->runs = nr;
         size_t off = pool_add(d, w, n);
-        d->runs[d->nruns] = (struct run){ l->x, l->y, ww, sc, color, flags, link, off, n };
+        d->runs[d->nruns] = (struct run){ l->x, l->y, ww, sc, color, flags, link, off, n, l->button };
         l->cur = d->nruns++;
         l->x += ww;
     }
     l->line_start = false;
     l->space = false;
+    l->sep = false;
 }
 
 // Metin parçası: boşlukları birleştirir (pre içinde aynen; satır sonu yeni satır)
@@ -470,17 +486,23 @@ static void text(struct lay *l, const char *s, size_t n) {
         char c = i < n ? s[i] : ' ';
         bool ws = c == ' ' || c == '\n' || c == '\t' || c == '\r';
         if (l->pre && i < n && (c == '\n' || c == '\t' || c == ' ')) {
+            for (size_t k = 0; k < bl; k++) if (buf[k] == 0x02) buf[k] = '?';
             if (bl) { word(l, buf, bl); bl = 0; }
             if (c == '\n') { start_content(l); l->line_start = false; newline(l); }
             else { int k = c == '\t' ? 4 : 1; for (int j = 0; j < k; j++) word(l, " ", 1); }
             continue;
         }
         if (ws) {
+            // Yazı tipinin çizemediği harflerden (0x02) oluşan kelime (ör. Arapça dil adı) atlanır
+            bool only = bl > 0;
+            for (size_t k = 0; k < bl && only; k++) only = buf[k] == 0x02 || strchr("()[]-.,:;'\"", buf[k]);
+            for (size_t k = 0; k < bl; k++) if (buf[k] == 0x02) buf[k] = '?';
+            if (only && memchr(buf, '?', bl)) bl = 0;
             if (bl) { word(l, buf, bl); bl = 0; }
             if (i < n) l->space = true;
             continue;
         }
-        if (bl + 4 >= sizeof buf) { word(l, buf, bl); bl = 0; }
+        if (bl + 4 >= sizeof buf) { for (size_t k = 0; k < bl; k++) if (buf[k] == 0x02) buf[k] = '?'; word(l, buf, bl); bl = 0; }
         buf[bl++] = c;
     }
 }
@@ -496,7 +518,7 @@ static void bullet(struct lay *l) {
         if (!nr) return;
         l->d->runs = nr;
         size_t off = pool_add(l->d, num, (size_t)k);
-        l->d->runs[l->d->nruns++] = (struct run){ l->indent - 8 * k - 6, l->y, 8 * k, 1, C_TEXT, 0, -1, off, (size_t)k };
+        l->d->runs[l->d->nruns++] = (struct run){ l->indent - 8 * k - 6, l->y, 8 * k, 1, C_TEXT, 0, -1, off, (size_t)k, -1 };
     } else {
         int s = d == 0 ? 5 : 4;
         if (d == 0) add_rect(l->d, l->indent - 13, l->y + 7, s, s, C_TEXT);
@@ -510,7 +532,7 @@ static bool tag_is(const char *t, const char *const *list) {
     return false;
 }
 
-static const char *const blocks[] = { "div", "section", "article", "header", "footer", "nav", "main", "aside", "form",
+static const char *const blocks[] = { "div", "section", "article", "header", "footer", "main", "aside", "form",
     "figure", "figcaption", "address", "center", "fieldset", "details", "summary", "dl", "dt", "table", "caption",
     "tbody", "thead", "tfoot", "noscript", "legend", "menu", NULL };
 static const char *const skips[] = { "script", "style", "template", "svg", "select", "iframe", "canvas", "video",
@@ -542,13 +564,21 @@ static bool attr(const char *attrs, size_t n, const char *name, char *out, size_
     return false;
 }
 
+// Değersiz öznitelik var mı (hidden, checked)
+static bool hidden_attr(const char *attrs, size_t an, const char *name) {
+    size_t nl = strlen(name);
+    for (size_t i = 0; i + nl <= an; i++)
+        if ((i == 0 || attrs[i - 1] == ' ' || attrs[i - 1] == '\n' || attrs[i - 1] == '\t') && istarts(attrs + i, name)
+            && (i + nl == an || attrs[i + nl] == ' ' || attrs[i + nl] == '=' || attrs[i + nl] == '/' || attrs[i + nl] == '>'
+                || attrs[i + nl] == '\n'))
+            return true;
+    return false;
+}
+
 // hidden özniteliği ya da satır içi display:none
 static bool hidden_el(const char *attrs, size_t an) {
     char v[160];
-    for (size_t i = 0; i + 6 <= an; i++)
-        if ((i == 0 || attrs[i - 1] == ' ' || attrs[i - 1] == '\n') && istarts(attrs + i, "hidden")
-            && (i + 6 == an || attrs[i + 6] == ' ' || attrs[i + 6] == '=' || attrs[i + 6] == '/' || attrs[i + 6] == '>'))
-            return true;
+    if (hidden_attr(attrs, an, "hidden")) return true;
     if (attr(attrs, an, "style", v, sizeof v)) {
         char c[160]; size_t o = 0;
         for (char *p = v; *p && o + 1 < sizeof c; p++) if (*p != ' ') c[o++] = lower(*p);
@@ -563,6 +593,36 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
     if (tag_is(name, skips)) { if (close) { if (l->skip) l->skip--; } else l->skip++; return; }
     if (!strcmp(name, "title")) { l->in_title = !close; return; }
     if (l->skip) return;
+    char id[64];
+    if (!close && (attr(attrs, an, "id", id, sizeof id) || (!strcmp(name, "a") && attr(attrs, an, "name", id, sizeof id))) && id[0]) {
+        struct anchor *a = grow(d->anchors, &d->canchors, d->nanchors + 1, sizeof *a);
+        if (a) { d->anchors = a; copy(a[d->nanchors].id, id, sizeof a->id); a[d->nanchors++].y = l->y + (l->line_start ? l->gap : 0); }
+    }
+    if (!strcmp(name, "nav")) {
+        if (!close) { block(l, 6); l->nav++; } else if (l->nav) { l->nav--; block(l, 6); }
+        return;
+    }
+    // Menü içinde bloklar ve listeler satır kırmaz: öğeler aynı satırda " | " ile ayrılır
+    static const char *const nav_breaks[] = { "li", "ul", "ol", "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "dd", "dt",
+                                              "section", "header", "footer", "tr", "br", NULL };
+    if (l->nav && tag_is(name, nav_breaks)) {
+        if (!close && !l->line_start && !l->sep) { l->space = true; int c = l->nlink; l->nlink = 0; word(l, "|", 1); l->nlink = c; l->space = true; l->sep = true; }
+        return;
+    }
+    if (!strcmp(name, "form")) {
+        if (close) { l->form = -1; block(l, 0); return; }
+        block(l, 0);
+        struct form *f = grow(d->forms, &d->cforms, d->nforms + 1, sizeof *f);
+        if (!f) return;
+        d->forms = f;
+        char act[URL_MAX] = "", method[8] = "";
+        attr(attrs, an, "action", act, sizeof act);
+        attr(attrs, an, "method", method, sizeof method);
+        resolve(l->base, act[0] ? act : l->base, f[d->nforms].action, URL_MAX);
+        f[d->nforms].post = istarts(method, "post");
+        l->form = d->nforms++;
+        return;
+    }
     if (name[0] == 'h' && name[1] >= '1' && name[1] <= '6' && !name[2]) {
         int lv = name[1] - '0';
         if (!close) { block(l, lv <= 2 ? 18 : 14); l->heading = lv; l->line_h = LINE * scale_of(l); }
@@ -597,7 +657,7 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
         return;
     }
     if (!strcmp(name, "li")) {
-        if (!close) { block(l, 3); bullet(l); }
+        if (!close) { block(l, 3); l->want_bullet = true; }
         else block(l, 0);
         return;
     }
@@ -675,20 +735,77 @@ static void tag(struct lay *l, const char *name, bool close, const char *attrs, 
         return;
     }
     if (!strcmp(name, "input") && !close) {
-        char type[16] = "text", val[128] = "";
+        char type[16] = "text", val[256] = "", nm[64] = "", ph[64] = "", sz[8] = "";
         attr(attrs, an, "type", type, sizeof type);
-        if (!strcmp(type, "hidden") || !strcmp(type, "checkbox") || !strcmp(type, "radio")) return;
-        if (!attr(attrs, an, "value", val, sizeof val) || !val[0]) attr(attrs, an, "placeholder", val, sizeof val);
-        char t[160];
-        snprintf(t, sizeof t, "[%s]", val[0] ? val : "          ");
-        l->code++;
+        for (char *c = type; *c; c++) *c = lower(*c);
+        attr(attrs, an, "name", nm, sizeof nm);
+        attr(attrs, an, "value", val, sizeof val);
+        bool checkbox = !strcmp(type, "checkbox") || !strcmp(type, "radio");
+        if (checkbox) {                                         // işaretliyse gizli alan gibi gönderilir
+            if (!hidden_attr(attrs, an, "checked")) return;
+            if (!val[0]) copy(val, "on", sizeof val);
+        }
+        if (!strcmp(type, "image") || !strcmp(type, "file") || !strcmp(type, "reset")) return;
+        bool submit = !strcmp(type, "submit") || !strcmp(type, "button");
+        if (l->form < 0 && !submit && !checkbox && strcmp(type, "hidden")) { /* formsuz kutu: yine gösterilir */ }
+        struct field *f = grow(d->fields, &d->cfields, d->nfields + 1, sizeof *f);
+        if (!f) return;
+        d->fields = f;
+        struct field *nf = &f[d->nfields];
+        memset(nf, 0, sizeof *nf);
+        nf->form = l->form;
+        nf->type = !strcmp(type, "hidden") || checkbox ? FLD_HIDDEN : submit ? FLD_SUBMIT : FLD_TEXT;
+        if (!strcmp(type, "button")) nf->form = -1;             // betikli düğme: gönderemez
+        copy(nf->name, nm, sizeof nf->name);
+        copy(nf->value, val, sizeof nf->value);
+        int idx = d->nfields++;
+        if (nf->type == FLD_HIDDEN) return;
+        char t[300];
+        if (nf->type == FLD_SUBMIT) snprintf(t, sizeof t, "[ %s ]", val[0] ? val : "Gönder");
+        else {
+            attr(attrs, an, "placeholder", ph, sizeof ph);
+            if (!ph[0]) attr(attrs, an, "aria-label", ph, sizeof ph);
+            copy(nf->hint, ph, sizeof nf->hint);
+            int w = attr(attrs, an, "size", sz, sizeof sz) ? atoi(sz) : 0;
+            if (w < 8 || w > 60) w = 28;
+            // Metin dökümü için: değer ya da ipucu, kutu genişliğine doldurulmuş
+            const char *show = val[0] ? val : ph;
+            int k = snprintf(t, sizeof t, "[%s", show);
+            int c = chars(t, (size_t)k);
+            while (c < w + 1 && k + 2 < (int)sizeof t) { t[k++] = '_'; c++; }
+            t[k++] = ']'; t[k] = 0;
+        }
+        int save = l->button;
+        l->button = idx;
         l->space = true;
+        l->code++;
         word(l, t, strlen(t));
         l->code--;
+        l->button = save;
+        l->cur = -1;
         l->space = true;
         return;
     }
-    if (!strcmp(name, "button")) { if (!close) { l->space = true; } return; }
+    if (!strcmp(name, "button")) {
+        if (close) { if (l->button >= 0) { l->cur = -1; l->button = -1; l->code--; l->space = true; } return; }
+        char type[16] = "submit", nm[64] = "", val[128] = "";
+        attr(attrs, an, "type", type, sizeof type);
+        attr(attrs, an, "name", nm, sizeof nm);
+        attr(attrs, an, "value", val, sizeof val);
+        struct field *f = grow(d->fields, &d->cfields, d->nfields + 1, sizeof *f);
+        if (!f) return;
+        d->fields = f;
+        struct field *nf = &f[d->nfields];
+        memset(nf, 0, sizeof *nf);
+        nf->form = istarts(type, "submit") ? l->form : -1;
+        nf->type = FLD_SUBMIT;
+        copy(nf->name, nm, sizeof nf->name);
+        copy(nf->value, val, sizeof nf->value);
+        if (l->button < 0) { l->button = d->nfields; l->code++; l->cur = -1; }
+        d->nfields++;
+        l->space = true;
+        return;
+    }
 }
 
 static void layout(struct doc *d, const char *html, size_t n, const char *base, int width, bool plain) {
@@ -701,6 +818,7 @@ static void layout(struct doc *d, const char *html, size_t n, const char *base, 
     l->line_h = LINE;
     l->line_start = true;
     l->cur = -1;
+    l->form = l->button = -1;
     copy(l->base, base, sizeof l->base);
     if (plain) { l->pre = 1; text(l, html, n); }
     const char *p = html, *end = html + n;
@@ -781,7 +899,7 @@ static void layout(struct doc *d, const char *html, size_t n, const char *base, 
             if (has_glyph(cp) || cp == '\n' || cp == '\t' || cp == '\r') bl += (size_t)utf8_put(buf + bl, cp);
             else {
                 const char *t = translit(cp);
-                if (!t) t = "?";
+                if (!t) t = "\x02";                          // çizilemeyen harf: kelime bütünüyle öyleyse atılır
                 size_t tl = strlen(t);
                 if (bl + tl + 1 < cap) { memcpy(buf + bl, t, tl); bl += tl; }
             }
@@ -826,6 +944,15 @@ static bool editing, select_all;
 static char edit[URL_MAX];
 static size_t edit_len, caret;
 static int sb_drag = -1;            // kaydırma çubuğu sürüklenirken tutulan nokta
+static int focus_field = -1;        // yazılan form kutusu (geçerli sekmenin belgesinde)
+static size_t fcaret;
+// Sayfada bul (Ctrl+F)
+struct match { int run, start, len; };
+static bool finding;
+static char find_text[96];
+static size_t find_len;
+static struct match *matches;
+static int nmatches, cmatches, cur_match;
 
 static const char *page_yeni =
     "<html><head><title>Yeni sekme</title></head><body>"
@@ -842,8 +969,10 @@ static const char *page_yardim =
     "<html><head><title>Börü yardımı</title></head><body><h1>Börü yardımı</h1>"
     "<h3>Tuşlar</h3><ul>"
     "<li><b>Ctrl+L</b>: adres çubuğu</li><li><b>Ctrl+T</b>: yeni sekme, <b>Ctrl+W</b>: sekmeyi kapat</li>"
-    "<li><b>Tab</b>: sonraki sekme</li><li><b>Ctrl+R</b>: yenile, <b>Backspace</b>: geri</li>"
-    "<li><b>Oklar, PgUp/PgDn, boşluk, Home/End</b>: kaydır</li></ul>"
+    "<li><b>Ctrl+Tab</b>: sonraki sekme, <b>Tab / Shift+Tab</b>: sonraki / önceki form kutusu</li><li><b>Ctrl+R</b>: yenile, <b>Backspace</b>: geri</li>"
+    "<li><b>Oklar, PgUp/PgDn, boşluk, Home/End, fare tekerleği</b>: kaydır</li>"
+    "<li><b>Ctrl+F</b>: sayfada bul (Enter / aşağı ok: sonraki, yukarı ok: önceki, Esc: kapat)</li>"
+    "<li>Form kutusuna tıkla, yaz, <b>Enter</b>: gönder (GET)</li></ul>"
     "<h3>Sınırlar</h3><p>Börü HTML'i betik (JavaScript) ve stil (CSS) olmadan gösterir; resimler yerine "
     "açıklamaları yazılır. Bağlantılar HTTP/1.0 ile, HTTPS'te TLS 1.2 ile açılır.</p>"
     "<p>Yerel dosya: adres çubuğuna <code>/belgeler/sayfa.html</code> gibi bir yol yaz.</p></body></html>";
@@ -885,6 +1014,10 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
     }
     if (url[0] == '/') {
         size_t len; long err;
+        char path[URL_MAX];
+        copy(path, url, sizeof path);
+        char *frag = strchr(path, '#'); if (frag) *frag = 0;
+        url = path;
         char *b = read_all(url, &len, &err);
         if (!b) { error_page(d, url, strerror(err)); return; }
         size_t ul; char *u = to_utf8(b, len, &ul);
@@ -894,7 +1027,7 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         free(u);
         free(b);
         if (!d->title[0]) { const char *base = url; for (const char *s = url; *s; s++) if (*s == '/') base = s + 1; copy(d->title, base, sizeof d->title); }
-        return;
+        return;   // final: parçalı (#) özgün adres kalır
     }
     char cur[URL_MAX];
     copy(cur, url, sizeof cur);
@@ -907,6 +1040,8 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         if (r.status >= 300 && r.status < 400 && header(r.raw, r.body, "location", loc, sizeof loc)) {
             char next[URL_MAX];
             resolve(cur, loc, next, sizeof next);
+            const char *frag = strchr(cur, '#');               // yönlendirme parçayı (#) korur
+            if (frag && !strchr(next, '#')) { size_t nl = strlen(next); snprintf(next + nl, sizeof next - nl, "%s", frag); }
             copy(cur, next, sizeof cur);
             http_free(&r);
             continue;
@@ -936,6 +1071,7 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
 }
 
 static void draw(void);
+static void draw_findbar(void);
 
 static void hist_push(struct tab *t, const char *url) {
     for (int i = t->hpos + 1; i < t->nhist; i++) free(t->hist[i]);
@@ -948,7 +1084,40 @@ static void hist_push(struct tab *t, const char *url) {
     t->hpos = t->nhist - 1;
 }
 
+// %XX çözülmüş karşılaştırma (Vikipedi bağlantıları kodlu, id'ler değil)
+static void pct_decode(const char *s, char *out, size_t n) {
+    size_t o = 0;
+    for (; *s && o + 1 < n; s++) {
+        int h1, h2;
+        if (*s == '%' && s[1] && s[2]
+            && (h1 = s[1] >= '0' && s[1] <= '9' ? s[1] - '0' : (s[1] | 32) >= 'a' && (s[1] | 32) <= 'f' ? (s[1] | 32) - 'a' + 10 : -1) >= 0
+            && (h2 = s[2] >= '0' && s[2] <= '9' ? s[2] - '0' : (s[2] | 32) >= 'a' && (s[2] | 32) <= 'f' ? (s[2] | 32) - 'a' + 10 : -1) >= 0) {
+            out[o++] = (char)(h1 * 16 + h2);
+            s += 2;
+        } else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
+static void scroll_to(struct tab *t, int y);
+
+// #parça varsa o kimlikli öğeye kaydırır
+static bool go_anchor(struct tab *t, const char *url) {
+    const char *h = strchr(url, '#');
+    if (!h || !h[1]) return false;
+    char want[128], id[128];
+    pct_decode(h + 1, want, sizeof want);
+    for (int i = 0; i < t->doc.nanchors; i++) {
+        pct_decode(t->doc.anchors[i].id, id, sizeof id);
+        if (!strcmp(id, want)) { scroll_to(t, t->doc.anchors[i].y - 8); return true; }
+    }
+    return false;
+}
+
+static void find_update(struct tab *t, bool jump);
+
 static void navigate(struct tab *t, const char *url, bool push) {
+    focus_field = -1;
     copy(t->url, url, sizeof t->url);
     snprintf(status, sizeof status, "Yükleniyor: %s", url);
     editing = false;
@@ -959,6 +1128,8 @@ static void navigate(struct tab *t, const char *url, bool push) {
     copy(t->title, t->doc.title, sizeof t->title);
     t->secure = starts(final, "https://");
     t->scroll = 0;
+    go_anchor(t, final);
+    if (finding) find_update(t, true);
     if (push) hist_push(t, final);
     else if (t->hpos >= 0 && t->hpos < t->nhist) {             // geri/ileri: yönlendirilmiş adresi kaydet
         char *c = malloc(strlen(final) + 1);
@@ -1009,10 +1180,50 @@ static void glyph_style(int x, int y, uint32_t cp, uint32_t color, uint8_t flags
     if (flags & F_BOLD) cv_glyph(&cv, x + 1, y, cp, color);
 }
 
-static void draw_run(const struct doc *d, const struct run *r, int oy) {
+static void draw_field(const struct doc *d, const struct run *r, int idx, int y) {
+    const struct field *f = &d->fields[r->field];
+    bool focus = r->field == focus_field;
+    if (f->type == FLD_TEXT) {
+        cv_fill(&cv, r->x - 1, y - 2, r->w + 2, LINE + 3, focus ? C_FOCUS : 0x80868B);
+        cv_fill(&cv, r->x + (focus ? 1 : 0), y - 1 + (focus ? 1 : 0), r->w - (focus ? 2 : 0), LINE + 1 - (focus ? 2 : 0), 0xFFFFFF);
+        int maxc = r->w / 8 - 1;
+        const char *v = f->value[0] ? f->value : f->hint;
+        size_t vl = strlen(v);
+        // Uzun değerde imlecin göründüğü son kısım
+        const char *start = v;
+        size_t upto = focus ? fcaret : vl;
+        while (chars(start, (size_t)(v + upto - start)) > maxc - 1) { start++; while (((unsigned char)*start & 0xC0) == 0x80) start++; }
+        char tmp[300];
+        size_t k = 0;
+        for (const char *p = start; *p && k + 4 < sizeof tmp && chars(tmp, k) < maxc; ) {
+            const char *q = p; utf8_next(&q);
+            memcpy(tmp + k, p, (size_t)(q - p)); k += (size_t)(q - p); p = q;
+        }
+        tmp[k] = 0;
+        cv_text(&cv, r->x + 4, y, tmp, f->value[0] ? C_TEXT : 0x9AA0A6, 1);
+        if (focus) cv_fill(&cv, r->x + 4 + chars(start, (size_t)(v + upto - start)) * 8 * (f->value[0] ? 1 : 0), y, 1, 16, C_TEXT);
+        return;
+    }
+    // Düğme: gri kutu; yanındaki aynı düğmenin parçalarıyla birleşik görünür
+    bool first = idx == 0 || d->runs[idx - 1].field != r->field || d->runs[idx - 1].y != r->y;
+    bool last = idx + 1 >= d->nruns || d->runs[idx + 1].field != r->field || d->runs[idx + 1].y != r->y;
+    int x0 = r->x - (first ? 6 : 8), x1 = r->x + r->w + (last ? 6 : 0);
+    cv_fill(&cv, x0, y - 3, x1 - x0, LINE + 4, 0xDADCE0);
+    cv_fill(&cv, x0 + (first ? 1 : 0), y - 2, x1 - x0 - (first ? 1 : 0) - (last ? 1 : 0), LINE + 2, 0xF1F3F4);
+}
+
+static void draw_run(const struct doc *d, const struct run *r, int oy, int idx) {
     int y = r->y - oy;
-    if (r->flags & F_CODE) cv_fill(&cv, r->x - 1, y, r->w + 2, LINE * r->scale - 1, C_CODE_BG);
+    if (r->field >= 0) {
+        draw_field(d, r, idx, y);
+        if (d->fields[r->field].type == FLD_TEXT) return;
+    } else if (r->flags & F_CODE) cv_fill(&cv, r->x - 1, y, r->w + 2, LINE * r->scale - 1, C_CODE_BG);
+    for (int m = 0; m < nmatches; m++)                          // bulunanlar: sarı, seçili: turuncu
+        if (matches[m].run == idx)
+            cv_fill(&cv, r->x + matches[m].start * 8 * r->scale, y, matches[m].len * 8 * r->scale, LINE * r->scale - 1,
+                    m == cur_match ? 0xFF9632 : 0xFFF176);
     const char *s = d->pool + r->off, *e = s + r->len;
+    bool brackets = r->field >= 0 && r->len >= 2 && *s == '[' && e[-1] == ']';   // <input type=submit>
     char tmp[1024];
     if (r->scale > 1) {
         size_t n = r->len < sizeof tmp - 1 ? r->len : sizeof tmp - 1;
@@ -1021,10 +1232,13 @@ static void draw_run(const struct doc *d, const struct run *r, int oy) {
         if (r->flags & F_BOLD) cv_text(&cv, r->x + 1, y, tmp, r->color, r->scale);
     } else {
         int x = r->x;
+        const char *first = s;
         while (s < e) {
+            const char *at = s;
             uint32_t cp = utf8_next(&s);
             if (x > PAGE_W) break;
-            if (cp != ' ') glyph_style(x, y, cp, r->color, r->flags);
+            if (brackets && (at == first || s == e)) cp = ' ';
+            if (cp != ' ') glyph_style(x, y, cp, r->color, r->flags & (uint8_t)~F_CODE);
             x += 8;
         }
     }
@@ -1044,7 +1258,7 @@ static void draw_page(struct tab *t) {
     for (int i = 0; i < d->nruns; i++) {
         const struct run *r = &d->runs[i];
         if (r->y + LINE * r->scale < t->scroll || r->y > t->scroll + VIEW_H) continue;
-        draw_run(d, r, oy);
+        draw_run(d, r, oy, i);
     }
     // Kaydırma çubuğu
     cv_fill(&cv, W - SB_W, TOP, SB_W, VIEW_H, 0xF1F3F4);
@@ -1157,6 +1371,7 @@ static void draw(void) {
     struct tab *t = tabs[cur_tab];
     draw_page(t);
     draw_chrome();
+    if (finding) draw_findbar();
     if (status[0]) {
         int w = chars(status, strlen(status)) * 8 + 16;
         if (w > W - 20) w = W - 20;
@@ -1192,6 +1407,33 @@ static void go_back(struct tab *t, int dir) {
     navigate(t, u, false);
 }
 
+// Tek satırlık düzenleme (adres çubuğu, form kutusu, bul): Backspace, oklar, Home/End, yazı
+static void line_edit(char *buf, size_t cap, size_t *caret, uint32_t k) {
+    size_t len = strlen(buf), c = *caret;
+    if (c > len) c = len;
+    if (k == '\b') {
+        if (!c) return;
+        size_t p = c - 1;
+        while (p && ((unsigned char)buf[p] & 0xC0) == 0x80) p--;
+        memmove(buf + p, buf + c, len - c + 1);
+        c = p;
+    } else if (k == TUS_SOL) { while (c && ((unsigned char)buf[--c] & 0xC0) == 0x80) {} }
+    else if (k == TUS_SAG) { if (c < len) { c++; while (c < len && ((unsigned char)buf[c] & 0xC0) == 0x80) c++; } }
+    else if (k == TUS_BAS) c = 0;
+    else if (k == TUS_SON) c = len;
+    else if (k == TUS_SIL) {
+        if (c < len) { size_t q = c + 1; while (q < len && ((unsigned char)buf[q] & 0xC0) == 0x80) q++; memmove(buf + c, buf + q, len - q + 1); }
+    } else if (k >= 32 && k < 0xE000 && k != 127) {
+        char u[4];
+        int n = utf8_put(u, k);
+        if (len + (size_t)n + 1 >= cap) return;
+        memmove(buf + c + n, buf + c, len - c + 1);
+        memcpy(buf + c, u, (size_t)n);
+        c += (size_t)n;
+    }
+    *caret = c;
+}
+
 static void edit_key(uint32_t k) {
     if (k == '\n' || k == '\r') {
         char url[URL_MAX];
@@ -1200,29 +1442,154 @@ static void edit_key(uint32_t k) {
         return;
     }
     if (k == 27) { editing = false; return; }
-    if (select_all && (k == '\b' || (k >= 32 && k < 0xE000))) { edit_len = caret = 0; edit[0] = 0; }
+    if (k == 1) { select_all = true; return; }                 // Ctrl+A
+    if (select_all && (k == '\b' || k == TUS_SIL || (k >= 32 && k < 0xE000))) { edit[0] = 0; caret = 0; }
     select_all = false;
-    if (k == '\b') {
-        if (!caret) return;
-        size_t p = caret - 1;
-        while (p && ((unsigned char)edit[p] & 0xC0) == 0x80) p--;
-        memmove(edit + p, edit + caret, edit_len - caret + 1);
-        edit_len -= caret - p;
-        caret = p;
-    } else if (k == TUS_SOL) { while (caret && ((unsigned char)edit[--caret] & 0xC0) == 0x80) {} }
-    else if (k == TUS_SAG) { if (caret < edit_len) { caret++; while (caret < edit_len && ((unsigned char)edit[caret] & 0xC0) == 0x80) caret++; } }
-    else if (k == TUS_BAS) caret = 0;
-    else if (k == TUS_SON) caret = edit_len;
-    else if (k == 1) select_all = true;                        // Ctrl+A
-    else if (k >= 32 && k < 0xE000) {
-        char u[4];
-        int n = utf8_put(u, k);
-        if (edit_len + (size_t)n + 1 >= sizeof edit) return;
-        memmove(edit + caret + n, edit + caret, edit_len - caret + 1);
-        memcpy(edit + caret, u, (size_t)n);
-        edit_len += (size_t)n;
-        caret += (size_t)n;
+    line_edit(edit, sizeof edit, &caret, k);
+    edit_len = strlen(edit);
+}
+
+// ---- formlar ----
+
+static void form_encode(char *out, size_t n, size_t *o, const char *s) {
+    static const char hx[] = "0123456789ABCDEF";
+    for (; *s && *o + 4 < n; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == ' ') out[(*o)++] = '+';
+        else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~')
+            out[(*o)++] = (char)c;
+        else { out[(*o)++] = '%'; out[(*o)++] = hx[c >> 4]; out[(*o)++] = hx[c & 15]; }
     }
+    out[*o] = 0;
+}
+
+// Formu GET ile gönderir (POST desteklenmiyor: çoğu arama formu GET'i de kabul eder)
+static void submit(struct tab *t, int form, int by) {
+    if (form < 0 || form >= t->doc.nforms) { snprintf(status, sizeof status, "Bu düğme betik (JavaScript) gerektiriyor"); return; }
+    char url[URL_MAX * 2];
+    copy(url, t->doc.forms[form].action, URL_MAX);
+    char *q = strchr(url, '?'); if (q) *q = 0;
+    char *h = strchr(url, '#'); if (h) *h = 0;
+    size_t o = strlen(url);
+    bool first = true;
+    for (int i = 0; i < t->doc.nfields; i++) {
+        const struct field *f = &t->doc.fields[i];
+        if (f->form != form || !f->name[0] || (f->type == FLD_SUBMIT && i != by)) continue;
+        if (o + 2 >= sizeof url) break;
+        url[o++] = first ? '?' : '&';
+        first = false;
+        form_encode(url, sizeof url, &o, f->name);
+        if (o + 2 < sizeof url) url[o++] = '=';
+        form_encode(url, sizeof url, &o, f->value);
+    }
+    url[o < URL_MAX ? o : URL_MAX - 1] = 0;
+    bool post = t->doc.forms[form].post;
+    navigate(t, url, true);
+    if (post) snprintf(status, sizeof status, "Not: form POST istiyordu, GET ile gönderildi");
+}
+
+static void field_key(uint32_t k) {
+    struct tab *t = tabs[cur_tab];
+    if (focus_field < 0 || focus_field >= t->doc.nfields) { focus_field = -1; return; }
+    struct field *f = &t->doc.fields[focus_field];
+    if (k == '\n' || k == '\r') {
+        int by = -1;                                            // formun ilk gönder düğmesi (adı varsa gönderilir)
+        for (int i = 0; i < t->doc.nfields; i++) if (t->doc.fields[i].form == f->form && t->doc.fields[i].type == FLD_SUBMIT) { by = i; break; }
+        submit(t, f->form, by);
+        return;
+    }
+    if (k == 27) { focus_field = -1; return; }
+    line_edit(f->value, sizeof f->value, &fcaret, k);
+}
+
+// ---- sayfada bul ----
+
+static uint32_t fold(uint32_t c) {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    // Chrome gibi aksan duyarsız: "kus" "Kuşu"yu da bulur
+    switch (c) { case 0x130: case 0x131: return 'i'; case 0xC7: case 0xE7: return 'c'; case 0x11E: case 0x11F: return 'g';
+                 case 0xD6: case 0xF6: return 'o'; case 0x15E: case 0x15F: return 's'; case 0xDC: case 0xFC: return 'u'; }
+    return c;
+}
+
+static void find_update(struct tab *t, bool jump) {
+    nmatches = 0;
+    cur_match = -1;
+    if (!find_text[0]) return;
+    uint32_t nd[96]; int nn = 0;
+    for (const char *p = find_text; *p && nn < 96; ) nd[nn++] = fold(utf8_next(&p));
+    uint32_t *hay = malloc(sizeof(uint32_t) * 1024);
+    if (!hay) return;
+    for (int i = 0; i < t->doc.nruns; i++) {
+        const struct run *r = &t->doc.runs[i];
+        if (r->field >= 0 && t->doc.fields[r->field].type == FLD_TEXT) continue;
+        const char *p = t->doc.pool + r->off, *e = p + r->len;
+        int hn = 0;
+        while (p < e && hn < 1024) hay[hn++] = fold(utf8_next(&p));
+        for (int a = 0; a + nn <= hn; a++) {
+            int k = 0;
+            while (k < nn && hay[a + k] == nd[k]) k++;
+            if (k < nn) continue;
+            struct match *m = grow(matches, &cmatches, nmatches + 1, sizeof *m);
+            if (!m) break;
+            matches = m;
+            matches[nmatches++] = (struct match){ i, a, nn };
+            a += nn - 1;
+        }
+    }
+    free(hay);
+    if (!nmatches) return;
+    // Ekrandaki ya da sonrasındaki ilk eşleşme
+    cur_match = 0;
+    for (int m = 0; m < nmatches; m++) if (t->doc.runs[matches[m].run].y >= t->scroll) { cur_match = m; break; }
+    if (jump) {
+        int y = t->doc.runs[matches[cur_match].run].y;
+        if (y < t->scroll || y > t->scroll + VIEW_H - 40) scroll_to(t, y - VIEW_H / 3);
+    }
+}
+
+static void find_step(struct tab *t, int dir) {
+    if (!nmatches) return;
+    cur_match = (cur_match + dir + nmatches) % nmatches;
+    int y = t->doc.runs[matches[cur_match].run].y;
+    if (y < t->scroll || y > t->scroll + VIEW_H - 40) scroll_to(t, y - VIEW_H / 3);
+}
+
+static void find_key(uint32_t k) {
+    struct tab *t = tabs[cur_tab];
+    if (k == 27) { finding = false; nmatches = 0; return; }
+    if (k == '\n' || k == '\r' || k == TUS_ASAGI) { find_step(t, 1); return; }
+    if (k == TUS_YUKARI) { find_step(t, -1); return; }
+    line_edit(find_text, sizeof find_text, &find_len, k);
+    find_update(t, true);
+}
+
+// Tab: sonraki yazı kutusuna odaklan (görünmüyorsa oraya kaydır)
+static void next_field(struct tab *t, int dir) {
+    int n = t->doc.nruns, start = -1;
+    for (int i = 0; i < n; i++) if (t->doc.runs[i].field == focus_field && focus_field >= 0) { start = i; break; }
+    for (int k = 1; k <= n; k++) {
+        int i = ((start < 0 ? (dir > 0 ? -1 : 0) : start) + dir * k + n * 2) % n;
+        const struct run *r = &t->doc.runs[i];
+        if (r->field < 0 || t->doc.fields[r->field].type != FLD_TEXT) continue;
+        focus_field = r->field;
+        fcaret = strlen(t->doc.fields[r->field].value);
+        editing = false;
+        if (r->y < t->scroll || r->y > t->scroll + VIEW_H - 40) scroll_to(t, r->y - VIEW_H / 3);
+        return;
+    }
+}
+
+static void draw_findbar(void) {
+    int w = 380, x = W - w - 24, y = TOP + 6;
+    cv_fill(&cv, x - 1, y - 1, w + 2, 38, 0xC4C7CC);
+    cv_fill(&cv, x, y, w, 36, 0xFFFFFF);
+    char cnt[24];
+    snprintf(cnt, sizeof cnt, "%d/%d", nmatches ? cur_match + 1 : 0, nmatches);
+    int cw = (int)strlen(cnt) * 8;
+    text_clip(x + 12, y + 10, find_text[0] ? find_text : "Sayfada bul", find_text[0] ? C_TEXT : 0x9AA0A6, w - cw - 40);
+    if (find_text[0]) cv_fill(&cv, x + 12 + chars(find_text, find_len) * 8, y + 9, 1, 18, C_TEXT);
+    cv_text(&cv, x + w - cw - 12, y + 10, cnt, find_text[0] && !nmatches ? 0xD93025 : C_DIM, 1);
 }
 
 static void click(int x, int y) {
@@ -1250,6 +1617,7 @@ static void click(int x, int y) {
         return;
     }
     editing = false;
+    focus_field = -1;
     if (x >= W - SB_W) {                                       // kaydırma çubuğu
         if (t->doc.height > VIEW_H) {
             sb_drag = y;
@@ -1260,6 +1628,17 @@ static void click(int x, int y) {
     int dy = y - TOP + t->scroll;
     for (int i = 0; i < t->doc.nruns; i++) {
         const struct run *r = &t->doc.runs[i];
+        if (r->field >= 0 && dy >= r->y - 3 && dy < r->y + LINE + 2 && x >= r->x - 6 && x < r->x + r->w + 6) {
+            const struct field *f = &t->doc.fields[r->field];
+            if (f->type == FLD_TEXT) {
+                focus_field = r->field;
+                size_t vl = strlen(f->value), p = 0;
+                int c = (x - r->x - 4 + 4) / 8;
+                while (c-- > 0 && p < vl) { p++; while (p < vl && ((unsigned char)f->value[p] & 0xC0) == 0x80) p++; }
+                fcaret = p;
+            } else submit(t, f->form, r->field);
+            return;
+        }
         if (r->link >= 0 && dy >= r->y && dy < r->y + LINE * r->scale && x >= r->x && x < r->x + r->w) {
             char u[URL_MAX];
             copy(u, t->doc.links[r->link], sizeof u);
@@ -1268,7 +1647,12 @@ static void click(int x, int y) {
             char cur[URL_MAX];
             copy(cur, t->url, sizeof cur);
             char *ch = strchr(cur, '#'); if (ch) *ch = 0;
-            if (hash) { *hash = 0; if (!strcmp(u, cur)) { scroll_to(t, 0); return; } *hash = '#'; }
+            if (hash) {                                         // aynı sayfada bir yere
+                *hash = 0;
+                bool same = !strcmp(u, cur);
+                *hash = '#';
+                if (same) { if (!go_anchor(t, u)) scroll_to(t, 0); return; }
+            }
             navigate(t, u, true);
             return;
         }
@@ -1327,6 +1711,14 @@ static int dump(const char *url) {
         printf("\nBağlantılar:\n");
         for (int k = 0; k < d.nlinks; k++) printf("[%d] %s\n", k + 1, d.links[k]);
     }
+    for (int f = 0; f < d.nforms; f++) {
+        printf("%sForm %d: %s %s\n", f ? "" : "\nFormlar:\n", f + 1, d.forms[f].post ? "POST" : "GET", d.forms[f].action);
+        for (int k = 0; k < d.nfields; k++) {
+            const struct field *x = &d.fields[k];
+            if (x->form != f) continue;
+            printf("   %s %s=%s\n", x->type == FLD_TEXT ? "kutu" : x->type == FLD_HIDDEN ? "gizli" : "düğme", x->name, x->value);
+        }
+    }
     doc_free(&d);
     return 0;
 }
@@ -1351,14 +1743,17 @@ int main(int argc, char **argv) {
         if (!win_event(win, &ev, 1000)) continue;
         if (ev.type == EV_CLOSE) return 0;
         struct tab *t = tabs[cur_tab];
+        int before = cur_tab, before_n = ntabs;
         if (ev.type == EV_DOWN) { if (ev.c & 1) click(ev.a, ev.b); }
+        else if (ev.type == EV_WHEEL) scroll_to(t, t->scroll + ev.c * 3 * LINE);
         else if (ev.type == EV_MOVE && sb_drag >= 0) {
             if (t->doc.height > VIEW_H) scroll_to(t, (ev.b - TOP) * (t->doc.height - VIEW_H) / VIEW_H);
         } else if (ev.type == EV_UP) sb_drag = -1;
         else if (ev.type == EV_KEY) {
             uint32_t k = (uint32_t)ev.a;
             status[0] = 0;
-            if (k == 0x0C) start_edit();                                   // Ctrl+L
+            if (k == 0x0C) { finding = false; start_edit(); }               // Ctrl+L
+            else if (k == 0x06) { finding = true; editing = false; focus_field = -1; find_len = strlen(find_text); find_update(t, true); }  // Ctrl+F
             else if (k == 0x14) { if (new_tab("boru:yeni")) start_edit(); } // Ctrl+T
             else if (k == 0x17) {                                          // Ctrl+W
                 if (ntabs == 1) return 0;
@@ -1366,10 +1761,17 @@ int main(int argc, char **argv) {
                 editing = false;
             }
             else if (k == 0x12) { char u[URL_MAX]; copy(u, t->url, sizeof u); navigate(t, u, false); }   // Ctrl+R
-            else if (k == '\t' && !editing) { cur_tab = (cur_tab + 1) % ntabs; }
+            else if (k == TUS_CTRL_TAB) { cur_tab = (cur_tab + 1) % ntabs; editing = false; }
+            else if ((k == '\t' || k == TUS_SHIFT_TAB) && !finding) next_field(t, k == '\t' ? 1 : -1);
+            else if (finding) find_key(k);
+            else if (focus_field >= 0) field_key(k);
             else if (editing) edit_key(k);
             else page_key(k);
         } else continue;
+        if (cur_tab != before || ntabs != before_n) {               // başka sekme: form odağı ve bulunanlar onun değil
+            focus_field = -1;
+            if (finding) find_update(tabs[cur_tab], false);
+        }
         draw();
     }
 }

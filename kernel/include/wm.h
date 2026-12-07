@@ -24,6 +24,7 @@ struct window {
     win_event_fn on_resize;         // client surface yeniden oluşturuldu
     // İçerik alanına fare olayı: kind 0 = bas, 1 = bırak, 2 = sürükle (koordinatlar içerik alanına göre)
     void (*on_mouse)(struct window *w, int64_t x, int64_t y, uint8_t buttons, int kind);
+    void (*on_wheel)(struct window *w, int64_t x, int64_t y, int delta);   // delta > 0: aşağı
     void *data;
 };
 
@@ -47,6 +48,7 @@ void wm_flush(void);                // birikmiş değişiklikleri ekrana yansıt
 
 // Fare: konum + düğmeler. Üst çubuğa tıklanırsa topbar_click çağrılır.
 void wm_mouse(int64_t x, int64_t y, uint8_t buttons);
+void wm_wheel(int delta);               // fare tekerleği: imlecin altındaki pencereye
 void wm_mouse_pos(int64_t *x, int64_t *y);
 void wm_set_topbar_handler(void (*fn)(int64_t x));
 void wm_set_change_handler(void (*fn)(void));   // pencere açıldı/kapandı/odak değişti

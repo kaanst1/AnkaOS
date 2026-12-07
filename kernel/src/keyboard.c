@@ -138,6 +138,11 @@ static void handle_scancode(uint8_t sc) {
         return;
     }
 
+    if (code == 0x0F) {                    // Tab: Ctrl / Shift ile ayrı kodlar (tarayıcıda sekme / önceki alan)
+        push_key(ctrl ? KEY_CTRL_TAB : (shift_l || shift_r) ? KEY_SHIFT_TAB : '\t');
+        return;
+    }
+
     // Ctrl+harf -> kontrol karakteri (tuşun US konumundaki harfine göre)
     if (ctrl && us_normal[code] >= 'a' && us_normal[code] <= 'z') {
         // Ctrl+C program durdurma isteği sadece terminal öndeyken: bir program penceresinde

@@ -79,6 +79,8 @@
 #define TUS_SIL    0xE006   // Delete
 #define TUS_SAYFA_YUKARI 0xE007
 #define TUS_SAYFA_ASAGI  0xE008
+#define TUS_SHIFT_TAB    0xE009
+#define TUS_CTRL_TAB     0xE00A
 
 static inline long syscall4(long n, long a, long b, long c, long d) {
     long r;
@@ -278,6 +280,7 @@ void srand(uint32_t seed);
 #define EV_UP    3
 #define EV_MOVE  4      // basılıyken sürükleme
 #define EV_CLOSE 5      // pencerenin kapat düğmesi
+#define EV_WHEEL 6      // fare tekerleği: a = x, b = y, c = adım (pozitif: aşağı)
 struct win_event { uint32_t type; int32_t a, b, c; };
 
 int win_create(int w, int h, const char *title);                  // handle ya da < 0

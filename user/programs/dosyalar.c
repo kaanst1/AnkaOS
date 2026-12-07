@@ -369,6 +369,12 @@ int main(int argc, char **argv) {
         if (!got) continue;
         redraw = true;
         if (ev.type == EV_CLOSE) return 0;
+        if (ev.type == EV_WHEEL) {                            // tekerlek: seçimi 3 satır taşı
+            sel += ev.c * 3;
+            if (sel >= n_ent) sel = n_ent - 1;
+            if (sel < 0) sel = 0;
+            continue;
+        }
         if (ev.type == EV_KEY) {
             uint32_t k = (uint32_t)ev.a;
             if (naming) { name_key(k); continue; }

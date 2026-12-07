@@ -732,6 +732,16 @@ int main(int argc, char **argv) {
         case EV_UP:
             mouse_drag = false;
             continue;
+        case EV_WHEEL: {                                     // tekerlek: görünümü 3 satır kaydır, imleç içinde kalsın
+            int max = nlines - ROWS > 0 ? nlines - ROWS : 0;
+            top += ev.c * 3;
+            if (top > max) top = max;
+            if (top < 0) top = 0;
+            if (cy < top) cy = top;
+            if (cy >= top + ROWS) cy = top + ROWS - 1;
+            clamp_cursor();
+            break;
+        }
         default:
             continue;
         }
