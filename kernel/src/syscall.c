@@ -238,6 +238,7 @@ static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t argc, uint64_t
         st->heap_allocated = true;
         const char *err;
         struct task *self = task_current();
+        st->parent = self;
         // stdin/stdout handle+1 olarak gelir (0 = klavye/ekran)
         if (!process_spawn(path, (int)argc, argv, self->cwd, st, &err, self, (int)in_p1 - 1, (int)out_p1 - 1)) {
             kfree(st);
@@ -268,7 +269,9 @@ static int64_t sys_wait(uint64_t pid, uint64_t block) {
         while (!st->done) {
             if (self->kill_requested) { task_kill(pid); process_exit(130); }
             if (!interrupted && keyboard_take_ctrl_c()) { interrupted = true; task_kill(pid); }
-            task_sleep_ms(10);
+            self->wake_on_child = true;          // çocuk bitince hemen uyan (10 ms: Ctrl+C yoklaması)
+            if (!st->done) task_sleep_ms(10);
+            self->wake_on_child = false;
         }
         if (interrupted) keyboard_flush();   // ^C tuşu kabuğun satırına düşmesin
     }
@@ -278,6 +281,19 @@ static int64_t sys_wait(uint64_t pid, uint64_t block) {
     int code = st->code;
     kfree(st);
     return code;
+}
+
+// En fazla ms uyur; bitmiş (beklenmemiş) bir çocuk varsa ya da uykuda biri biterse hemen döner.
+// Birden çok çocuğu birlikte bekleyen kabuk (boru hattı) yoklama aralığı yerine bunu kullanır.
+static int64_t sys_child_wait(uint64_t ms) {
+    struct task *self = task_current();
+    if (ms > 1000) ms = 1000;
+    for (struct proc_status *c = self->children; c; c = c->next) if (c->done) return 1;
+    self->wake_on_child = true;
+    task_sleep_ms(ms);
+    self->wake_on_child = false;
+    for (struct proc_status *c = self->children; c; c = c->next) if (c->done) return 1;
+    return 0;
 }
 
 static int64_t sys_ps(uint64_t uptr, uint64_t max) {
@@ -771,6 +787,7 @@ void syscall_dispatch(struct interrupt_frame *f) {
     case SYS_SBRK:       r = sys_sbrk((int64_t)f->rdi); break;
     case SYS_SPAWN:      r = sys_spawn(f->rdi, f->rsi, f->rdx, f->r10, f->r8); break;
     case SYS_WAIT:       r = sys_wait(f->rdi, f->rsi); break;
+    case SYS_CHILD_WAIT: r = sys_child_wait(f->rdi); break;
     case SYS_KILL:       r = task_kill(f->rdi) ? 0 : -1; break;
     case SYS_CHDIR:      r = sys_chdir(f->rdi); break;
     case SYS_GETCWD:     r = sys_getcwd(f->rdi, f->rsi); break;

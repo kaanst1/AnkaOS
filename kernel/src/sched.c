@@ -341,6 +341,13 @@ void task_sleep_ms(uint64_t ms) {
     irq_restore(f);
 }
 
+// Uyuyan görevi süresini beklemeden hazır yapar (boru verisi geldi gibi olaylar). Kilit tutulurken.
+void task_wake(struct task *t) {
+    uint64_t f = irq_save();
+    if (t && t->state == TASK_SLEEPING) set_state(t, TASK_READY);
+    irq_restore(f);
+}
+
 void task_exit(void) {
     irq_disable();
     me()->current->state = TASK_DEAD;   // başka bir işlemcinin schedule()'ı belleğini geri verir
@@ -428,10 +435,22 @@ bool sched_any_cwd(bool (*pred)(void *cwd, void *ctx), void *ctx) {
     return found;
 }
 
+// BSP her tick'te sorar: yardımcı işlemcilere tick (IPI) gerekiyor mu? Hepsi boştaysa ve alacakları
+// iş yoksa uyandırılmazlar (QEMU'da boştaki her uyanış ana makinede işlemci zamanı demek). İş
+// hazır olunca bir sonraki tick'te yine IPI gider; gecikme önceki gibi en fazla 1 tick.
+bool sched_aps_need_tick(void) {
+    if (nready_ap > 0 || nready_pinned > 0) return true;
+    for (int i = 1; i < SMP_MAX_CPUS; i++) {
+        struct task *t = __atomic_load_n(&cpus[i].current, __ATOMIC_RELAXED);
+        if (t && !t->is_idle) return true;
+    }
+    return false;
+}
+
 void sched_cpu_stats(int cpu, struct cpu_stats *out) {
     struct cpu_sched *c = &cpus[cpu];
     out->online = c->current != NULL;
-    out->ticks = c->ticks;
+    out->ticks = cpus[0].ticks;     // yardımcılar boştayken tick almaz: geçen zaman BSP'ninkidir
     out->busy = c->busy;
     out->lock_misses = c->lock_misses;
     out->switches = c->switches;

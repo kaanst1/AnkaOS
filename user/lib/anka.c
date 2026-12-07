@@ -1,6 +1,7 @@
 // AnkaOS kullanıcı kütüphanesi.
 #include "anka.h"
 #include "format.h"   // kernel ile ortak printf biçimlendiricisi (kernel/src/format.c)
+#include "memops.h"  // memcpy/memset/memmove gövdeleri (kernel ile ortak)
 
 void exit(int code) { syscall1(SYS_EXIT, code); for (;;) {} }
 bool anka_ignore_epipe;
@@ -81,6 +82,7 @@ int setenv(const char *name, const char *value) { return (int)syscall3(SYS_SETEN
 int unsetenv(const char *name) { return (int)syscall3(SYS_SETENV, (long)name, 0, 0); }
 long env_list(char *buf, size_t size) { return syscall3(SYS_GETENV, 0, (long)buf, (long)size); }
 int set_stdin(int h) { return (int)syscall1(SYS_SET_STDIN, h); }
+long child_wait(uint32_t ms) { return syscall1(SYS_CHILD_WAIT, ms); }
 int set_stderr(int h) { return (int)syscall1(SYS_SET_STDERR, h); }
 bool stdout_is_tty(void) { return syscall0(SYS_STDOUT_TTY) != 0; }
 bool stdin_is_tty(void) { return syscall0(SYS_STDIN_TTY) != 0; }
@@ -93,13 +95,7 @@ int ses_kalan_ms(void) { return (int)syscall1(SYS_SOUND, 3); }
 void ses_sustur(void) { syscall1(SYS_SOUND, 2); }
 bool ctrl_c_pressed(void) { return syscall0(SYS_CTRL_C) != 0; }
 int get_random(void *b, size_t n) { return (int)syscall3(SYS_RANDOM, (long)b, (long)n, 0); }
-void *memmove(void *d, const void *s, size_t n) {
-    unsigned char *dd = d;
-    const unsigned char *ss = s;
-    if (dd < ss) for (size_t i = 0; i < n; i++) dd[i] = ss[i];
-    else for (size_t i = n; i > 0; i--) dd[i - 1] = ss[i - 1];
-    return d;
-}
+void *memmove(void *d, const void *s, size_t n) { return memops_move(d, s, n); }
 int memcmp(const void *a, const void *b, size_t n) {
     const unsigned char *p = a, *q = b;
     for (size_t i = 0; i < n; i++) if (p[i] != q[i]) return p[i] - q[i];
@@ -255,14 +251,8 @@ void *realloc(void *p, size_t n) {
     return q;
 }
 
-void *memcpy(void *d, const void *s, size_t n) {
-    for (size_t i = 0; i < n; i++) ((char *)d)[i] = ((const char *)s)[i];
-    return d;
-}
-void *memset(void *d, int c, size_t n) {
-    for (size_t i = 0; i < n; i++) ((char *)d)[i] = (char)c;
-    return d;
-}
+void *memcpy(void *d, const void *s, size_t n) { return memops_copy(d, s, n); }
+void *memset(void *d, int c, size_t n) { return memops_set(d, c, n); }
 int atoi(const char *s) {
     int v = 0, neg = 0;
     if (*s == '-') { neg = 1; s++; }

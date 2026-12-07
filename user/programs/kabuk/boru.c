@@ -238,7 +238,7 @@ void run_pipeline(char **tok, int ntok) {
             codes[i] = (int)r;
             alive--;
         }
-        if (alive) sleep_ms(5);
+        if (alive) child_wait(5);     // bir aşama bitince hemen uyanır (5 ms: Ctrl+C yoklaması)
     }
     if (err_pid > 0) wait_pid(err_pid, true);    // hata dosyası tamamen yazılsın
     if (in_pid > 0) wait_pid(in_pid, true);      // okuyanlar bitti: boru kırıldı ya da hepsi yazıldı

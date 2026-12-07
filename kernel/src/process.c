@@ -7,6 +7,7 @@
 #include "irq.h"
 #include "kprintf.h"
 #include "handle.h"
+#include "memops.h"
 
 extern void enter_user(uint64_t rip, uint64_t rsp, uint64_t argc, uint64_t argv) __attribute__((noreturn));
 
@@ -41,8 +42,7 @@ static uint8_t *user_page_ptr(uint64_t space, uint64_t virt, uint64_t flags) {
         if (!(t[idx] & PTE_PRESENT)) {
             uint64_t p = pmm_alloc();
             if (!p) return NULL;
-            uint64_t *nt = phys_to_virt(p);
-            for (int i = 0; i < 512; i++) nt[i] = 0;
+            memset(phys_to_virt(p), 0, PAGE_SIZE);
             t[idx] = p | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
         }
         t = phys_to_virt(t[idx] & 0x000FFFFFFFFFF000ULL);
@@ -51,8 +51,7 @@ static uint8_t *user_page_ptr(uint64_t space, uint64_t virt, uint64_t flags) {
     if (!(t[idx] & PTE_PRESENT)) {
         uint64_t p = pmm_alloc();
         if (!p) return NULL;
-        uint8_t *page = phys_to_virt(p);
-        for (uint64_t i = 0; i < PAGE_SIZE; i++) page[i] = 0;
+        memset(phys_to_virt(p), 0, PAGE_SIZE);
         t[idx] = p | PTE_PRESENT | PTE_USER | flags;
     } else {
         t[idx] |= flags;   // aynı sayfayı paylaşan bölümlerden biri yazılabilirse sayfa yazılabilir
@@ -75,15 +74,19 @@ static const char *load_elf(uint64_t space, const uint8_t *img, uint64_t size, u
         if (ph->vaddr < 0x1000 || ph->vaddr + ph->memsz > 0x0000700000000000ULL) return "geçersiz yükleme adresi";
         uint64_t flags = (ph->flags & PF_W) ? PTE_WRITABLE : 0;
         if (ph->vaddr + ph->memsz > *end) *end = ph->vaddr + ph->memsz;
-        // Bölümü bayt bayt kopyala (sayfa sınırlarını user_page_ptr halleder); geri kalanı (.bss) sıfır
+        // Bölümü sayfa sayfa kopyala (sayfa sınırlarını user_page_ptr halleder); yeni sayfalar zaten
+        // sıfır, geri kalanı (.bss) kopyalanmaz
         for (uint64_t off = 0; off < ph->memsz; ) {
             uint64_t va = ph->vaddr + off;
             uint8_t *dst = user_page_ptr(space, va, flags);
             if (!dst) return "bellek yetersiz";
             uint64_t chunk = PAGE_SIZE - (va & (PAGE_SIZE - 1));
             if (chunk > ph->memsz - off) chunk = ph->memsz - off;
-            for (uint64_t k = 0; k < chunk; k++)
-                dst[k] = off + k < ph->filesz ? img[ph->offset + off + k] : 0;
+            if (off < ph->filesz) {
+                uint64_t c = ph->filesz - off < chunk ? ph->filesz - off : chunk;
+                memcpy(dst, img + ph->offset + off, c);
+                if (c < chunk) memset(dst + c, 0, chunk - c);   // aynı sayfayı paylaşan önceki bölüm yazmış olabilir
+            } else memset(dst, 0, chunk);
             off += chunk;
         }
     }
@@ -228,7 +231,11 @@ void process_exit(int code) {
     if (st) {
         st->code = code;
         if (st->orphaned) kfree(st);
-        else st->done = true;
+        else {
+            st->done = true;
+            // Ebeveyn çocuk bekliyorsa (wait, boru hattı) yoklama aralığını beklemesin
+            if (st->parent && st->parent->wake_on_child) task_wake(st->parent);
+        }
     }
     task_exit();
 }

@@ -48,7 +48,7 @@ void smp_init(struct limine_mp_response *mp) {
 }
 
 void smp_broadcast_tick(void) {
-    if (ticking) lapic_send_ipi_others(IPI_VECTOR);
+    if (ticking && sched_aps_need_tick()) lapic_send_ipi_others(IPI_VECTOR);
 }
 
 int smp_cpu_count(void) { return online; }

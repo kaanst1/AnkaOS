@@ -241,22 +241,47 @@ int ahci_init(void) {
     hba_write(HBA_GHC, hba_read(HBA_GHC) | GHC_AE);   // AHCI modunu aç
 
     uint32_t pi = hba_read(HBA_PI);
+    // Firmware portları hiç başlatmamış olabilir (ör. UEFI USB'den açılınca): döndür, güç ver ve
+    // bağlantı kurulmamışsa COMRESET ile yeniden kur. Tüm portlar aynı anda sıfırlanır ve birlikte
+    // beklenir (sırayla port başına 300 ms, boş 6 portlu bir denetleyicide açılışı 1.5 sn uzatıyordu).
+    // Port: bağlantı (DET=3) kurulunca hazır; 100 ms boyunca hiç cihaz görülmezse (DET=0) boş sayılır
+    // (Linux libata'nın "debounce" süresi); en fazla 300 ms.
+    uint32_t pending = 0;
     for (int p = 0; p < 32; p++) {
         if (!(pi & (1u << p))) continue;
         volatile uint8_t *pr = abar + 0x100 + p * 0x80;
-        volatile uint32_t *cmd = (volatile uint32_t *)(pr + PX_CMD);
+        *(volatile uint32_t *)(pr + PX_CMD) |= CMD_SUD | CMD_POD;
         volatile uint32_t *sctl = (volatile uint32_t *)(pr + PX_SCTL);
-        volatile uint32_t *ssts_r = (volatile uint32_t *)(pr + PX_SSTS);
-        // Firmware portu hiç başlatmamış olabilir (ör. UEFI USB'den açılınca): döndür, güç ver ve
-        // bağlantı kurulmamışsa COMRESET ile yeniden kur
-        *cmd |= CMD_SUD | CMD_POD;
-        if ((*ssts_r & 0xF) != 3) {
+        if ((*(volatile uint32_t *)(pr + PX_SSTS) & 0xF) != 3) {
             *sctl = (*sctl & ~0xFu) | 1;                         // COMRESET başlat
-            for (uint64_t end = timer_ticks() + 2; timer_ticks() < end; ) task_yield();
-            *sctl &= ~0xFu;                                       // bırak
-            for (uint64_t end = timer_ticks() + 300 * TIMER_HZ / 1000; timer_ticks() < end && (*ssts_r & 0xF) != 3; )
-                task_yield();
+            pending |= 1u << p;
         }
+    }
+    if (pending) {
+        for (uint64_t end = timer_ticks() + 2; timer_ticks() < end; ) task_yield();
+        for (int p = 0; p < 32; p++)
+            if (pending & (1u << p)) {
+                volatile uint32_t *sctl = (volatile uint32_t *)(abar + 0x100 + p * 0x80 + PX_SCTL);
+                *sctl &= ~0xFu;                                   // bırak
+            }
+        uint64_t start = timer_ticks(), seen[32];
+        for (int p = 0; p < 32; p++) seen[p] = start;
+        while (pending && timer_ticks() < start + 300 * TIMER_HZ / 1000) {
+            uint64_t now = timer_ticks();
+            for (int p = 0; p < 32; p++) {
+                if (!(pending & (1u << p))) continue;
+                uint32_t det = *(volatile uint32_t *)(abar + 0x100 + p * 0x80 + PX_SSTS) & 0xF;
+                if (det == 3) pending &= ~(1u << p);
+                else if (det) seen[p] = now;                      // cihaz var, bağlantı kuruluyor
+                else if (now - seen[p] >= 100 * TIMER_HZ / 1000) pending &= ~(1u << p);
+            }
+            task_yield();
+        }
+    }
+    for (int p = 0; p < 32; p++) {
+        if (!(pi & (1u << p))) continue;
+        volatile uint8_t *pr = abar + 0x100 + p * 0x80;
+        volatile uint32_t *ssts_r = (volatile uint32_t *)(pr + PX_SSTS);
         uint32_t ssts = *ssts_r;
         uint32_t sig = *(volatile uint32_t *)(pr + PX_SIG);
         // İmza, cihazın ilk durum bildiriminden sonra gelir: kısa süre bekle

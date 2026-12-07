@@ -14,6 +14,7 @@ struct task {
     uint64_t cpu_ticks;             // çalıştığı toplam süre (tick)
     uint64_t created_tick;
     volatile bool kill_requested;   // görev kendisi kontrol edip çıkar (işbirlikçi sonlandırma)
+    volatile bool wake_on_child;    // çocuk bekliyor: bir çocuğu bitince uykusu kesilir
     bool killable;
     void *stack;
     uint64_t kstack_top;            // kernel stack'inin tepesi (ring 3'ten kesmede TSS.rsp0)
@@ -50,6 +51,7 @@ struct proc_status {
     bool orphaned;
     bool heap_allocated;            // kfree edilebilir mi (kernel shell'inki stack'te)
     struct proc_status *next;       // ebeveynin çocuk listesi
+    struct task *parent;            // çocuk bitince uyandırılacak ebeveyn (wake_on_child ise)
 };
 
 #define SCHED_SLICE_TICKS 10        // bir görev en fazla 10 ms kesintisiz çalışır
@@ -63,12 +65,14 @@ struct task *task_create_suspended(const char *name, task_fn fn, void *arg, bool
 void task_resume(struct task *t);
 void task_yield(void);
 void task_sleep_ms(uint64_t ms);
+void task_wake(struct task *t);     // uyuyan görevi hemen hazır yap (bekleme süresi dolmadan)
 void task_exit(void) __attribute__((noreturn));
 bool task_kill(uint64_t id);        // kill_requested işaretler; false: yok veya öldürülemez
 struct interrupt_frame;
 // Zamanlayıcı tick'i (BSP: PIT kesmesi, AP'ler: BSP'nin yolladığı IPI). Çekirdek kilidini
 // beklemez: alamazsa bu tick'i atlar.
 void sched_tick(struct interrupt_frame *f);
+bool sched_aps_need_tick(void);    // boştaki yardımcı işlemcilere tick IPI'si gerekmez
 void sched_init_ap(int cpu);        // AP: o anki akışı işlemcinin boşta görevi yapar
 void sched_idle_loop(void) __attribute__((noreturn));
 

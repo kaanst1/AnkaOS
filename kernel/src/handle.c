@@ -4,12 +4,19 @@
 #include "irq.h"
 #include "net.h"
 #include "uwin.h"
+#include "memops.h"
 
 struct pipe {
     uint8_t buf[PIPE_SIZE];
     size_t head, len;
     int readers, writers;       // açık uç sayıları (her handle bir referans)
+    struct task *rwait, *wwait; // veri / yer bekleyen görev: olay olunca hemen uyandırılır
 };
+
+// Bekleyen görevi uyandırır (bekleme kaydını görev kendisi siler; birden çok bekleyen olursa
+// diğerleri kısa zaman aşımıyla yine ilerler)
+static void pipe_kick(struct task *t) { if (t) task_wake(t); }
+#define PIPE_WAIT_MS 20         // kaçan uyandırmaya karşı üst sınır
 
 static bool ensure_table(struct task *t) {
     if (t->handles) return true;
@@ -43,6 +50,7 @@ static void pipe_release(struct pipe *p, enum handle_type type) {
     if (type == H_PIPE_R) p->readers--;
     else p->writers--;
     bool dead = p->readers <= 0 && p->writers <= 0;
+    if (!dead) { pipe_kick(p->rwait); pipe_kick(p->wwait); }   // EOF / kırık boru hemen görülsün
     irq_restore(f);
     if (dead) kfree(p);
 }
@@ -79,32 +87,46 @@ struct pipe *pipe_create(void) { return kzalloc(sizeof(struct pipe)); }
 int64_t pipe_write(struct pipe *p, const void *data, size_t len) {
     const uint8_t *d = data;
     size_t done = 0;
+    struct task *me = task_current();
     while (done < len) {
         if (p->readers <= 0) return done ? (int64_t)done : EPIPE;
-        if (task_current()->kill_requested) return done ? (int64_t)done : EPIPE;
+        if (me->kill_requested) return done ? (int64_t)done : EPIPE;
         uint64_t f = irq_save();
         size_t room = PIPE_SIZE - p->len, n = len - done < room ? len - done : room;
-        for (size_t i = 0; i < n; i++) p->buf[(p->head + p->len + i) % PIPE_SIZE] = d[done + i];
+        size_t tail = (p->head + p->len) % PIPE_SIZE, first = PIPE_SIZE - tail < n ? PIPE_SIZE - tail : n;
+        memcpy(p->buf + tail, d + done, first);                 // halka: sona kadar + baştan
+        memcpy(p->buf, d + done + first, n - first);
         p->len += n;
+        if (n) pipe_kick(p->rwait);
         irq_restore(f);
         done += n;
-        if (done < len) task_sleep_ms(1);    // tampon dolu: okuyanı bekle
+        if (done < len) {                                       // tampon dolu: okuyan yer açınca uyandırır
+            p->wwait = me;
+            task_sleep_ms(PIPE_WAIT_MS);
+            if (p->wwait == me) p->wwait = NULL;
+        }
     }
     return (int64_t)len;
 }
 
 int64_t pipe_read(struct pipe *p, void *buf, size_t max, bool nonblock) {
+    struct task *me = task_current();
     while (p->len == 0) {
         if (p->writers <= 0) return 0;        // EOF
         if (nonblock) return -11;
-        if (task_current()->kill_requested) return 0;
-        task_sleep_ms(1);
+        if (me->kill_requested) return 0;
+        p->rwait = me;                        // yazan veri koyunca uyandırır
+        task_sleep_ms(PIPE_WAIT_MS);
+        if (p->rwait == me) p->rwait = NULL;
     }
     uint64_t f = irq_save();
     size_t n = p->len < max ? p->len : max;
-    for (size_t i = 0; i < n; i++) ((uint8_t *)buf)[i] = p->buf[(p->head + i) % PIPE_SIZE];
+    size_t first = PIPE_SIZE - p->head < n ? PIPE_SIZE - p->head : n;
+    memcpy(buf, p->buf + p->head, first);
+    memcpy((uint8_t *)buf + first, p->buf, n - first);
     p->head = (p->head + n) % PIPE_SIZE;
     p->len -= n;
+    if (n) pipe_kick(p->wwait);
     irq_restore(f);
     return (int64_t)n;
 }

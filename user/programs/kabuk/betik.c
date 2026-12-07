@@ -19,10 +19,14 @@ static bool run_segment(const char *seg) {
     negated = false;
     int argc = tokenize(seg, argv);
     if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); last_status = 2; return true; }
-    // ! komut: çıkış kodunu tersine çevirir
+    // time komut: geçen süreyi standart hataya yazar; ! komut: çıkış kodunu tersine çevirir
+    bool timed = argc > 1 && !strcmp(argv[0], "time");
+    if (timed) { argv++; argc--; }
     bool neg = false;
     while (argc > 1 && !strcmp(argv[0], "!")) { neg = !neg; argv++; argc--; }
+    uint64_t t0 = timed ? uptime_ms() : 0;
     bool keep = run_segment_inner(argv, argc);
+    if (timed) { uint64_t ms = uptime_ms() - t0; eprintf("süre: %lu.%03lu sn\n", ms / 1000, ms % 1000); }
     if (neg) last_status = last_status == 0 ? 1 : 0;
     negated = neg;                    // iç içe parçalar (fonksiyon gövdesi) değiştirmiş olabilir
     return keep;

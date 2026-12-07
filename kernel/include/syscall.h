@@ -51,6 +51,7 @@ bool syscall_lockfree(struct interrupt_frame *f);   // kilitsiz yol (bkz. syscal
 #define SYS_SETENV      44  // (ad, değer) değer NULL: sil. Çocuk süreçler başlarken kopyalar
 #define SYS_STDIN_TTY   45  // () -> 1: giriş klavyeden, 0: pipe
 #define SYS_SET_STDIN   46  // (okuma ucu handle ya da -1=klavye) kendi girişini yönlendir; önceki değeri döner
+#define SYS_CHILD_WAIT  47  // (ms) en fazla ms uyu; bir çocuk bitince hemen dön (1: bitmiş çocuk var)
 #define SYS_SET_STDERR  42  // (handle, -1=ekran, -2=stdout'u izle) kendi standart hatasını yönlendir; çocuklar devralır; önceki değeri döner
 #define SYS_SETTING     41  // (işlem, a, b, c): 0 oku(ad, tampon, boyut), 1 yaz(ad, değer), 2 bilgi(i, struct anka_setting *)
 #define SYS_SOUND       40  // (işlem, a, b, c, d): 0 ton, 1 PCM, 2 sustur, 3 kalan PCM ms, 4 ses var mı

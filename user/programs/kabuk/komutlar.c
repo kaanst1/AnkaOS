@@ -613,6 +613,7 @@ const char *builtins[][2] = {
     { "; && ||", "zincir: a ; b (sırayla), a && b (a başarılıysa), a || b (a başarısızsa)" },
     { "AD=değer", "değişken: A=5; echo $A ${A}; $? son çıkış kodu, ~ = $EV; set, unset AD" },
     { "set",     "değişkenleri listele; set -e (betikte komut başarısız olunca dur), set -x (komutları yaz), +e +x kapatır" },
+    { "time",    "süre ölç: time komut ... (boru hattı dahil; sonuç standart hataya)" },
     { "trap",    "tuzak: trap 'komut' EXIT (betik biterken), ERR (komut başarısız), INT (Ctrl+C); trap - EXIT" },
     { "export",  "ortama koy (programlar görür): export AD=değer; A=1 program (sadece o komuta)" },
     { "unset",   "değişkeni sil: unset AD" },

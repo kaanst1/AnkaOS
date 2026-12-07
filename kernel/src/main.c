@@ -194,7 +194,8 @@ static void run_user_shell(void) {
             kprintf("\n");
             shell_run();
         }
-        if (first) klog_ok("Kullanıcı kabuğu başlatıldı (/bin/kabuk, ring 3)\n");
+        if (first) klog_ok("Kullanıcı kabuğu başlatıldı (/bin/kabuk, ring 3; açılış %lu ms)\n",
+                           started * 1000 / TIMER_HZ);
         while (!st.done) task_sleep_ms(20);
 
         bool quick = timer_ticks() - started < 2 * TIMER_HZ;
