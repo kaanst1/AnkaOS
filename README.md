@@ -143,7 +143,7 @@ programların belleğini gösterir.
 `kur guncelle` yeni sürümleri getirir, `kur sil yilan` kaldırır. Paketler bu repodaki `paketler/` dizininden
 (GitHub, HTTPS) iner; her dosyanın boyutu ve SHA-256 özeti `paketler/dizin.txt` ile doğrulanmadan kurulmaz.
 Kurulanlar `/programlar`'a gider (diske kaydedilir, kabuk orada da arar). Şu an: `takvim` (resmi tatilli aylık
-takvim), `yilan` (yılan oyunu), `2048` (sayı kaydırma oyunu). Yeni paket: kaynağı `paketler/kaynak/` altına koy, `paketler.txt`'ye ekle,
+takvim), `yilan` (yılan oyunu), `2048` (sayı kaydırma oyunu), `mayin` (mayın tarlası). Yeni paket: kaynağı `paketler/kaynak/` altına koy, `paketler.txt`'ye ekle,
 `make paketler` (ikili dosyaları ve dizini üretir), commit + push. Farklı kaynak: `kur kaynak http://...`.
 
 **Borular ve yönlendirme:** `ls /bin | bul a`, `cat dosya | sirala | bas 5`, `ag | bul IP`,

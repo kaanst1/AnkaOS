@@ -7,11 +7,28 @@
 enum { LIST_SEQ, LIST_AND, LIST_OR };
 
 // Bir parçayı çalıştırır; false: kabuktan çık
+static bool err_handled;       // bu başarısızlık için ERR/set -e zaten işlendi (iç içe fonksiyonda)
+static bool negated;           // son parça "! komut" idi: set -e ve ERR uygulanmaz
+
+static bool run_segment_inner(char **argv, int argc);
+
 static bool run_segment(const char *seg) {
     static char *tokv[MAX_ARGS * 4];
     char **argv = tokv;
+    err_handled = false;
+    negated = false;
     int argc = tokenize(seg, argv);
     if (argc < 0) { color(RENK_KIRMIZI); eprintf("kabuk: %s\n", tok_error); color(RENK_NORMAL); last_status = 2; return true; }
+    // ! komut: çıkış kodunu tersine çevirir
+    bool neg = false;
+    while (argc > 1 && !strcmp(argv[0], "!")) { neg = !neg; argv++; argc--; }
+    bool keep = run_segment_inner(argv, argc);
+    if (neg) last_status = last_status == 0 ? 1 : 0;
+    negated = neg;                    // iç içe parçalar (fonksiyon gövdesi) değiştirmiş olabilir
+    return keep;
+}
+
+static bool run_segment_inner(char **argv, int argc) {
     // Baştaki AD=değer kelimeleri: tek başınaysa kabuk değişkeni atar; ardından komut geliyorsa
     // (A=1 program) değerler sadece o komutun ortamına verilir, sonra eski hâline döner.
     int first = 0;
@@ -104,8 +121,9 @@ static bool run_line(const char *text) {
         if (run && !blank && !run_segment(seg)) keep = false;
         // && / || zincirinin son komutu başarısız: ERR tuzağı, set -e ise betik biter (koşul içinde değil)
         if (run && !blank && keep && last_status != 0 && last_status != 130 && (kind < 0 || kind == LIST_SEQ)
-            && !cond_depth && !returning && !aborted) {
+            && !cond_depth && !returning && !aborted && !negated && !err_handled) {
             run_trap(TRAP_ERR);
+            err_handled = true;           // tuzağın kendi komutları bayrağı sıfırlamış olabilir
             if (errexit && !interactive) { exit_requested = true; keep = false; }
         }
         if (kind < 0 || !keep || aborted || returning) break;

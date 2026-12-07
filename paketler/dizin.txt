@@ -1,4 +1,5 @@
 # AnkaOS paket dizini (tools/paket_dizin.py üretir; elle düzenleme)
-takvim|1.0|16808|2ab1b564f90faa2f42165b411471f5b2379995b006a436ecd1338e974dee46e5|Aylık takvim, bugün ve resmi tatiller işaretli (takvim [ay [yıl]])
-yilan|1.0|20904|0770f53c9c2fbf853827cfc67bb25fe48f06f66e0a2ddc4333bb20ff9e2204aa|Yılan oyunu (pencerede; ok tuşları, boşluk duraklatır)
-2048|1.0|20904|e27e243572a55839d7170fe0ffc799ce0b9a7cbf31728c755208dba316295620|2048 sayı kaydırma oyunu (pencerede; ok tuşları, U geri alır)
+takvim|1.0|20904|5239f611e5a5948b650ba32912fc7fd3a1b0cbf7a2a7533047a41a9d1e4c6912|Aylık takvim, bugün ve resmi tatiller işaretli (takvim [ay [yıl]])
+yilan|1.0|20904|d54f365ad46f02d9cabf65ae45bc88deddfa4c6bd9e22fd350cf8e3a0b4b0971|Yılan oyunu (pencerede; ok tuşları, boşluk duraklatır)
+2048|1.0|25000|c49a76b2e332d0b2d4d5145ba03c8c38993faf8482c4b876dc509dc6459ca48e|2048 sayı kaydırma oyunu (pencerede; ok tuşları, U geri alır)
+mayin|1.0|25008|a3435654e6f58ca4c10673a631ebc596f110c3e88e335fb0c3b1fa2707ac7c19|Mayın tarlası (pencerede; sol tık aç, sağ tık bayrak, 1/2/3 zorluk)
