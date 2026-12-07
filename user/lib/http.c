@@ -4,6 +4,7 @@
 
 static char http_err[128];
 const char *http_user_agent = "curl/8 (AnkaOS)";
+bool (*net_progress)(long got);
 const char *http_error(void) { return http_err; }
 
 // "http(s)://adres[:port]/yol" -> parçalar
@@ -60,9 +61,30 @@ int http_get(const char *url, struct http_response *out, bool verbose) {
     size_t cap = 65536, len = 0;
     char *resp = malloc(cap);
     long n;
-    while ((n = tls ? tls_read(resp + len, cap - len - 1) : tcp_recv(s, resp + len, cap - len - 1, 10000)) > 0) {
+    uint32_t waited = 0;
+    bool aborted = false;                                  // iptal ya da bellek yetmedi
+    for (;;) {
+        n = tls ? tls_read(resp + len, cap - len - 1) : tcp_recv(s, resp + len, cap - len - 1, net_progress ? 200 : 10000);
+        if (n == -2 && net_progress && (waited += 200) < 10000) {
+            if (!net_progress(-1)) { aborted = true; break; }
+            continue;
+        }
+        if (n <= 0) break;
+        waited = 0;
         len += (size_t)n;
-        if (cap - len < 4096) { cap *= 2; resp = realloc(resp, cap); }
+        if (cap - len < 4096) {
+            char *nr = realloc(resp, cap * 2);
+            if (!nr) { aborted = true; break; }
+            resp = nr;
+            cap *= 2;
+        }
+        if (net_progress && !net_progress((long)len)) { aborted = true; break; }
+    }
+    if (aborted) {
+        if (tls) tls_close(); else close(s);
+        free(resp);
+        snprintf(http_err, sizeof http_err, "indirme yarıda kaldı");
+        return -1;
     }
     bool tls_failed = n < 0 && tls;
     if (tls_failed) snprintf(http_err, sizeof http_err, "TLS: %s", tls_error());

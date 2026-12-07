@@ -14,8 +14,15 @@ static char err_text[96];
 
 static int sock_read(void *ctx, unsigned char *buf, size_t len) {
     (void)ctx;
-    long r = tcp_recv(sock, buf, len, 20000);
-    return r > 0 ? (int)r : -1;
+    // net_progress varsa 200 ms'lik dilimlerle bekle (arada pencere çizilir / iptal edilebilir)
+    for (uint32_t waited = 0;;) {
+        long r = tcp_recv(sock, buf, len, net_progress ? 200 : 20000);
+        if (r == -2 && net_progress && (waited += 200) < 20000) {
+            if (!net_progress(-1)) return -1;
+            continue;
+        }
+        return r > 0 ? (int)r : -1;
+    }
 }
 
 static int sock_write(void *ctx, const unsigned char *buf, size_t len) {

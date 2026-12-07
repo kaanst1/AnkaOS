@@ -464,7 +464,8 @@ static int64_t sys_send(uint64_t h, uint64_t buf, uint64_t len) {
 static int64_t sys_recv(uint64_t h, uint64_t buf, uint64_t max, uint64_t timeout) {
     struct handle *e = handle_get(task_current(), (int)h, H_TCP);
     if (!e) return EBADF;
-    if (max > 1 << 20 || !vmm_user_ok(buf, max, true)) return EFAULT;
+    if (max > 1 << 20) max = 1 << 20;                  // büyük tampon hata değil: en fazla 1 MiB okunur
+    if (!vmm_user_ok(buf, max, true)) return EFAULT;
     // Küçük dilimlerle bekle ki Ctrl+C / kill hemen etkili olsun
     for (uint64_t waited = 0; ; waited += 100) {
         check_killed();

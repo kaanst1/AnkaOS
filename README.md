@@ -118,7 +118,8 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
 - `boru [adres]`: **Börü** web tarayıcısı (üst çubukta da var) — sekmeler (Ctrl+T / Ctrl+W, Ctrl+Tab ile geçiş), adres
   çubuğu (Ctrl+L; adres, yerel `/yol.html` ya da Vikipedi'de aranacak kelimeler), geri/ileri/yenile (Backspace, Ctrl+R),
   tıklanabilir bağlantılar ve `#bölüm` atlamaları, **formlar** (kutuya tıkla ya da Tab, yaz, Enter; GET ile gönderilir:
-  Vikipedi'nin kendi arama kutusu çalışır), **Ctrl+F sayfada bul** (aksan duyarsız), fare tekerleği, yönlendirme takibi,
+  Vikipedi'nin kendi arama kutusu çalışır), **Ctrl+F sayfada bul** (aksan duyarsız), fare tekerleği, yönlendirme takibi, yüklerken donmaz (eski sayfa
+  kaydırılabilir, ilerleme KB olarak görünür, Esc ya da X durdurur),
   UTF-8/Windows-1254. HTML'i betik ve CSS olmadan dizer (başlık, paragraf, liste, alıntı, pre/code, tablo satırı,
   kalın/eğik/altı çizili; menüler (`<nav>`) tek satıra toplanır). `boru -m adres` sayfayı terminale metin olarak yazar.
 - `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), BMP (24/32 bit),

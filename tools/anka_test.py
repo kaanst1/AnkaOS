@@ -321,6 +321,18 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.requests is not None:
             self.requests.append(self.path)
+        if self.path.startswith("/yavas"):                  # yavaş sunucu: başlığı yolla, gövdeyi 6 sn sonra
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            try:
+                self.wfile.write(b"<p>bas")
+                self.wfile.flush()
+                time.sleep(6)
+                self.wfile.write(b"lik</p>")
+            except OSError:
+                pass
+            return
         super().do_GET()
 
 
@@ -1326,6 +1338,8 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         f.write("<title>Dizin</title><h2>Dizin sayfası</h2>")
     with open(os.path.join(www, "ara.html"), "w", encoding="utf-8") as f:
         f.write("<title>Sonuç</title>" + "".join(f"<p>sonuç satırı {i}</p>" for i in range(200)))
+    with open(os.path.join(www, "buyuk.bin"), "wb") as f:      # 1 MiB'lık recv sınırı: eskiden 2 MiB'ta kesiliyordu
+        f.write(os.urandom(3_000_000))
     with open(os.path.join(www, "eski.html"), "wb") as f:
         f.write("<p>Türkçe şğıİ eski kodlama</p>".encode("cp1254"))
     srv = FileServer(www)
@@ -1357,6 +1371,7 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         out = vm.run(f"boru -m {base}/alt", 30)          # 301 -> /alt/
         expect_in(f"Adres: {base}/alt/", out)
         expect_in("Dizin sayfası", out)
+        expect_in("3000000 bayt", vm.run(f"getir {base}/buyuk.bin /tmp/buyuk", 60))
         expect_in("Türkçe şğıİ eski kodlama", vm.run(f"boru -m {base}/eski.html", 30))
         expect_in("Bu siteye ulaşılamıyor", vm.run("boru -m http://10.0.2.2:1/", 30))
         expect_in("Börü", vm.run("boru -m boru:yeni", 30))
@@ -1372,6 +1387,16 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         vm.sendkeys("anka os\n")
         time.sleep(3)
         expect(any(r.startswith("/ara.html?k=1&q=anka+os&c=on") for r in srv.requests), f"form gönderilmedi: {srv.requests}")
+        # Yüklerken pencere donmaz: yavaş sayfa açılırken Esc yüklemeyi durdurur, eski sayfa kalır
+        # (seri girdi öndeki pencereye gider: adres çubuğuna oradan yazılır)
+        start = len(vm.text())
+        vm.send("\x0c")
+        time.sleep(0.3)
+        vm.send(f"{base}/yavas\n")
+        time.sleep(2)
+        vm.monitor("sendkey esc", 0.3)
+        vm.wait_for(re.compile(r"boru: durduruldu: \S*/yavas"), 10, start)
+        time.sleep(0.5)
         # Tekerlek: form sonucu uzun bir sayfa
         before = vm.screenshot("tekerlek0")
         # İmleç açılıştan beri ekranın ortasında = sayfanın üstünde (QEMU'nun PS/2 kuyruğu 16 bayt: büyük

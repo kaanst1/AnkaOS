@@ -1003,14 +1003,20 @@ static bool header(const char *raw, const char *body, const char *name, char *ou
     return false;
 }
 
-// url'yi yükleyip d'ye dizer; final: yönlendirmelerden sonraki adres
-static void fetch(const char *url, struct doc *d, char *final, size_t fn, int width) {
+#define BTN_BACK 8
+#define BTN_FWD 44
+#define BTN_RELOAD 80
+
+static bool loading, load_cancel;   // yükleme sürüyor / kullanıcı durdurdu (Esc ya da X)
+
+// url'yi yükleyip d'ye dizer; final: yönlendirmelerden sonraki adres. false: kullanıcı durdurdu
+static bool fetch(const char *url, struct doc *d, char *final, size_t fn, int width) {
     copy(final, url, fn);
     doc_free(d);
     if (starts(url, "boru:")) {
         const char *html = !strcmp(url, "boru:yardim") ? page_yardim : page_yeni;
         layout(d, html, strlen(html), url, width, false);
-        return;
+        return true;
     }
     if (url[0] == '/') {
         size_t len; long err;
@@ -1019,7 +1025,7 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         char *frag = strchr(path, '#'); if (frag) *frag = 0;
         url = path;
         char *b = read_all(url, &len, &err);
-        if (!b) { error_page(d, url, strerror(err)); return; }
+        if (!b) { error_page(d, url, strerror(err)); return true; }
         size_t ul; char *u = to_utf8(b, len, &ul);
         size_t pl = strlen(url);
         bool plain = !(pl > 5 && (!strcmp(url + pl - 5, ".html") || !strcmp(url + pl - 4, ".htm")));
@@ -1027,7 +1033,7 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         free(u);
         free(b);
         if (!d->title[0]) { const char *base = url; for (const char *s = url; *s; s++) if (*s == '/') base = s + 1; copy(d->title, base, sizeof d->title); }
-        return;   // final: parçalı (#) özgün adres kalır
+        return true;   // final: parçalı (#) özgün adres kalır
     }
     char cur[URL_MAX];
     copy(cur, url, sizeof cur);
@@ -1035,7 +1041,12 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         char req[URL_MAX * 3];
         url_for_request(cur, req, sizeof req);
         struct http_response r;
-        if (http_get(req, &r, false) < 0) { error_page(d, cur, http_error()); copy(final, cur, fn); return; }
+        if (http_get(req, &r, false) < 0) {
+            if (load_cancel) return false;
+            error_page(d, cur, http_error());
+            copy(final, cur, fn);
+            return true;
+        }
         char loc[URL_MAX];
         if (r.status >= 300 && r.status < 400 && header(r.raw, r.body, "location", loc, sizeof loc)) {
             char next[URL_MAX];
@@ -1061,13 +1072,14 @@ static void fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
             size_t ul; char *u = to_utf8(r.body, r.len, &ul);
             layout(d, u ? u : r.body, u ? ul : r.len, cur, width, plain);
             free(u);
-            if (!r.len && r.status >= 400) error_page(d, cur, r.status_line);
+            if (!r.len && r.status >= 400) { doc_free(d); error_page(d, cur, r.status_line); }
         }
         http_free(&r);
         if (!d->title[0]) url_host(cur, d->title, sizeof d->title);
-        return;
+        return true;
     }
     error_page(d, cur, "Çok fazla yönlendirme");
+    return true;
 }
 
 static void draw(void);
@@ -1116,14 +1128,67 @@ static bool go_anchor(struct tab *t, const char *url) {
 
 static void find_update(struct tab *t, bool jump);
 
-static void navigate(struct tab *t, const char *url, bool push) {
+// Yüklerken (net_progress): pencere olaylarına bak, ara ara çiz. Eski sayfa yerinde kalır ve kaydırılabilir;
+// Esc ya da durdur (X) düğmesi yüklemeyi keser, pencere kapatılırsa program biter.
+static void scroll_to(struct tab *t, int y);
+static char load_host[128];
+static uint64_t load_drawn;
+
+static bool on_progress(long got) {
+    struct tab *t = tabs[cur_tab];
+    struct win_event ev;
+    while (win_event(win, &ev, 0)) {
+        if (ev.type == EV_CLOSE) exit(0);
+        if (ev.type == EV_KEY && ev.a == 27) load_cancel = true;
+        else if (ev.type == EV_DOWN && ev.b >= TAB_H && ev.b < TOP && ev.a >= BTN_RELOAD && ev.a < BTN_RELOAD + 32) load_cancel = true;
+        else if (ev.type == EV_WHEEL) scroll_to(t, t->scroll + ev.c * 3 * LINE);
+        else if (ev.type == EV_KEY && (ev.a == TUS_ASAGI || ev.a == TUS_YUKARI))
+            scroll_to(t, t->scroll + (ev.a == TUS_ASAGI ? 40 : -40));
+        else if (ev.type == EV_KEY && (ev.a == TUS_SAYFA_ASAGI || ev.a == TUS_SAYFA_YUKARI))
+            scroll_to(t, t->scroll + (ev.a == TUS_SAYFA_ASAGI ? 1 : -1) * (VIEW_H - 40));
+        else continue;
+        load_drawn = 0;                                         // hemen yeniden çiz
+    }
+    uint64_t now = uptime_ms();
+    if (now - load_drawn >= 120) {
+        if (got > 0) snprintf(status, sizeof status, "Yükleniyor: %s (%ld KB)  -  Esc: durdur", load_host, got / 1024);
+        else snprintf(status, sizeof status, "Bekleniyor: %s  -  Esc: durdur", load_host);
+        draw();
+        load_drawn = now;
+    }
+    return !load_cancel;
+}
+
+// false: kullanıcı durdurdu (sekmenin sayfası ve adresi eskisi gibi kalır)
+static bool navigate(struct tab *t, const char *url, bool push) {
     focus_field = -1;
-    copy(t->url, url, sizeof t->url);
-    snprintf(status, sizeof status, "Yükleniyor: %s", url);
     editing = false;
+    char old_url[URL_MAX];
+    copy(old_url, t->url, sizeof old_url);
+    copy(t->url, url, sizeof t->url);
+    url_host(url, load_host, sizeof load_host);
+    snprintf(status, sizeof status, "Bağlanılıyor: %s  -  Esc: durdur", load_host);
+    loading = true;
+    load_cancel = false;
     draw();
+    load_drawn = uptime_ms();
+    struct doc nd = { 0 };
     char final[URL_MAX];
-    fetch(url, &t->doc, final, sizeof final, PAGE_W);
+    net_progress = win >= 0 ? on_progress : NULL;
+    bool ok = fetch(url, &nd, final, sizeof final, PAGE_W);
+    net_progress = NULL;
+    loading = false;
+    status[0] = 0;
+    t = tabs[cur_tab];                                          // (yüklerken sekme değişmez; yine de)
+    if (!ok) {
+        doc_free(&nd);
+        copy(t->url, old_url, sizeof t->url);
+        snprintf(status, sizeof status, "Durduruldu");
+        eprintf("boru: durduruldu: %s\n", url);                // terminalden açıldıysa (testler de bakar)
+        return false;
+    }
+    doc_free(&t->doc);
+    t->doc = nd;
     copy(t->url, final, sizeof t->url);
     copy(t->title, t->doc.title, sizeof t->title);
     t->secure = starts(final, "https://");
@@ -1135,7 +1200,7 @@ static void navigate(struct tab *t, const char *url, bool push) {
         char *c = malloc(strlen(final) + 1);
         if (c) { strcpy(c, final); free(t->hist[t->hpos]); t->hist[t->hpos] = c; }
     }
-    status[0] = 0;
+    return true;
 }
 
 static struct tab *new_tab(const char *url) {
@@ -1145,7 +1210,7 @@ static struct tab *new_tab(const char *url) {
     t->hpos = -1;
     tabs[ntabs] = t;
     cur_tab = ntabs++;
-    navigate(t, url, true);
+    if (!navigate(t, url, true)) navigate(t, "boru:yeni", true);
     return t;
 }
 
@@ -1310,9 +1375,6 @@ static void text_clip(int x, int y, const char *s, uint32_t color, int maxw) {
 
 static int tab_w(void) { int w = (W - 60) / (ntabs ? ntabs : 1); return w > 220 ? 220 : w; }
 
-#define BTN_BACK 8
-#define BTN_FWD 44
-#define BTN_RELOAD 80
 #define OMNI_X 120
 #define OMNI_W (W - OMNI_X - 16)
 
@@ -1339,7 +1401,12 @@ static void draw_chrome(void) {
     cv_fill(&cv, 0, TOP - 1, W, 1, C_RULE);
     icon_arrow(BTN_BACK + 16, TAB_H + 22, -1, t->hpos > 0 ? C_ICON : C_ICON_OFF);
     icon_arrow(BTN_FWD + 16, TAB_H + 22, 1, t->hpos + 1 < t->nhist ? C_ICON : C_ICON_OFF);
-    icon_reload(BTN_RELOAD + 16, TAB_H + 22, C_ICON);
+    if (loading) {                                              // yüklenirken durdur (X)
+        for (int i = -5; i <= 5; i++) {
+            cv_fill(&cv, BTN_RELOAD + 16 + i, TAB_H + 22 + i, 2, 2, C_ICON);
+            cv_fill(&cv, BTN_RELOAD + 16 + i, TAB_H + 22 - i, 2, 2, C_ICON);
+        }
+    } else icon_reload(BTN_RELOAD + 16, TAB_H + 22, C_ICON);
     // Adres çubuğu
     int oy = TAB_H + 7;
     cv_fill(&cv, OMNI_X, oy, OMNI_W, 30, editing ? C_FOCUS : C_OMNI);
@@ -1401,10 +1468,11 @@ static void start_edit(void) {
 static void go_back(struct tab *t, int dir) {
     int np = t->hpos + dir;
     if (np < 0 || np >= t->nhist) return;
+    int old = t->hpos;
     t->hpos = np;
     char u[URL_MAX];
     copy(u, t->hist[np], sizeof u);
-    navigate(t, u, false);
+    if (!navigate(t, u, false)) t->hpos = old;
 }
 
 // Tek satırlık düzenleme (adres çubuğu, form kutusu, bul): Backspace, oklar, Home/End, yazı
