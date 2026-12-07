@@ -1290,6 +1290,71 @@ def ayarlar(t):
 
 
 @test
+def tarayici(t):
+    """Börü: HTML dizgisi (başlık, liste, varlık, pre, tablo), göreli bağlantı, yönlendirme, Windows-1254, pencere."""
+    www = t.path("www")
+    os.makedirs(os.path.join(www, "alt"))
+    with open(os.path.join(www, "index.html"), "w", encoding="utf-8") as f:
+        f.write("""<!DOCTYPE html><html><head><title>Deneme &amp; Sayfa</title>
+<style>body { color: red }</style><script>var x = "<b>gizli</b>";</script></head>
+<body><h1>Merhaba Dünya</h1>
+<p>Bu bir   <b>kalın</b> ve <i>eğik</i>
+metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
+<ul><li>bir</li><li>iki <a href="alt/sayfa.html">alt sayfa</a></li></ul>
+<ol><li>ilk</li><li>ikinci</li></ol>
+<pre>satır 1
+  girintili</pre>
+<table><tr><th>Ad</th><td>Değer</td></tr></table>
+<!-- yorum <b>görünmez</b> -->
+<div hidden><p>saklı1</p></div><span style="display: none">saklı2 <span>iç</span></span><p>görünür</p>
+<p>Son<br>satır <a href="https://ornek.com/x?a=1&amp;b=2">dış</a></p></body></html>""")
+    with open(os.path.join(www, "alt", "sayfa.html"), "w", encoding="utf-8") as f:
+        f.write('<title>Alt</title><p>Alt sayfa. <a href="../index.html">geri</a> <a href="/alt/">dizin</a></p>')
+    with open(os.path.join(www, "alt", "index.html"), "w", encoding="utf-8") as f:
+        f.write("<title>Dizin</title><h2>Dizin sayfası</h2>")
+    with open(os.path.join(www, "eski.html"), "wb") as f:
+        f.write("<p>Türkçe şğıİ eski kodlama</p>".encode("cp1254"))
+    srv = FileServer(www)
+    try:
+        vm = t.vm()
+        vm.boot()
+        base = f"http://10.0.2.2:{srv.port}"
+        out = vm.run(f"boru -m {base}/index.html", 30)
+        expect_in("Başlık: Deneme & Sayfa", out)
+        expect_in("Merhaba Dünya", out)
+        expect_in("Bu bir kalın ve eğik metin; <etiket> İstanbul ç - \"tırnak\" cafe", out)
+        expect("gizli" not in out and "görünmez" not in out and "color" not in out and "saklı" not in out,
+               f"betik/stil/yorum/gizli öğe görünmemeli:\n{out}")
+        expect_in("görünür", out)
+        expect_in("iki alt sayfa[1]", out)
+        expect_in("1. ilk", out)
+        expect_in("2. ikinci", out)
+        expect_in("satır 1\n  girintili", out)              # pre: girinti korunur
+        expect_in("Ad   Değer", out)
+        expect_in("Son\n", out)
+        expect_in(f"[1] {base}/alt/sayfa.html", out)
+        expect_in("[2] https://ornek.com/x?a=1&b=2", out)
+        out = vm.run(f"boru -m {base}/alt/sayfa.html", 30)
+        expect_in(f"[1] {base}/index.html", out)
+        expect_in(f"[2] {base}/alt/", out)
+        out = vm.run(f"boru -m {base}/alt", 30)          # 301 -> /alt/
+        expect_in(f"Adres: {base}/alt/", out)
+        expect_in("Dizin sayfası", out)
+        expect_in("Türkçe şğıİ eski kodlama", vm.run(f"boru -m {base}/eski.html", 30))
+        expect_in("Bu siteye ulaşılamıyor", vm.run("boru -m http://10.0.2.2:1/", 30))
+        expect_in("Börü", vm.run("boru -m boru:yeni", 30))
+        # Pencere: sayfayı açar, başlık sekmede
+        from PIL import Image
+        vm.run(f"boru {base}/index.html &")
+        time.sleep(3)
+        img = Image.open(vm.screenshot("boru")).convert("RGB")
+        white = sum(1 for p in img.getdata() if p == (255, 255, 255))
+        expect(white > 300000, f"tarayıcı sayfası görünmüyor ({white} beyaz piksel)")
+    finally:
+        srv.close()
+
+
+@test
 def kur(t):
     """Paket yöneticisi: yerel kaynaktan kur/çalıştır/güncelle/sil; bozuk dosya ve sistem programı reddedilir."""
     www = t.path("www")

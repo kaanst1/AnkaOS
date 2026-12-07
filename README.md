@@ -115,6 +115,10 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
 - `dosyalar [klasör]`: dosya yöneticisi — Enter / çift tık açar (klasör, program, resim Resim'de, diğerleri
   düzenleyicide), Backspace üst klasör, Ctrl+N yeni klasör, **Ctrl+E yeniden adlandır**, **Ctrl+C / Ctrl+X /
   Ctrl+V kopyala / taşı** (klasörler içleriyle; ad çakışırsa "ad (2)"), Delete sil (onaylı). Araç çubuğunda düğmeleri de var.
+- `boru [adres]`: **Börü** web tarayıcısı (üst çubukta da var) — sekmeler (Ctrl+T / Ctrl+W, Tab ile geçiş), adres
+  çubuğu (Ctrl+L; adres, yerel `/yol.html` ya da Vikipedi'de aranacak kelimeler), geri/ileri/yenile (Backspace, Ctrl+R),
+  tıklanabilir bağlantılar, yönlendirme takibi, UTF-8/Windows-1254. HTML'i betik ve CSS olmadan dizer (başlık,
+  paragraf, liste, alıntı, pre/code, tablo satırı, kalın/eğik/altı çizili). `boru -m adres` sayfayı terminale metin olarak yazar.
 - `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), BMP (24/32 bit),
   PPM; +/- yakınlaştır, 0 sığdır, oklar kaydır, PgDn/PgUp klasördeki sonraki resim. Örnek: `/belgeler/resimler/gun_batimi.png`.
 - `piyano`: iki oktav piyano (fare ya da a s d f g h j k l ş i / w e t y u o p).
@@ -335,6 +339,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek: programlar tüm çekirdeklerde (BKL, çekirdek başına GDT/TSS, tick IPI'ları), `coklu`, `yuk`
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
+- [x] Web tarayıcısı: Börü (sekmeler, adres çubuğu, geçmiş, HTML dizgisi)
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden
 

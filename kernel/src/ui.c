@@ -47,6 +47,7 @@ static int64_t app_x0[APP_COUNT], app_x1[APP_COUNT];
 // Kullanıcı programlarını başlatan düğmeler (üst çubukta, ayraçtan sonra)
 struct launcher { const char *label, *path, *arg; };
 static const struct launcher launchers[] = {
+    { "Börü",     "/bin/boru",     NULL },
     { "Dosyalar", "/bin/dosyalar", "/ev" },
     { "Düzenle",  "/bin/duzenle",  NULL },
     { "Hesap",    "/bin/hesap",    NULL },

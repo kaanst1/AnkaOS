@@ -227,6 +227,7 @@ struct http_response {
 int http_get(const char *url, struct http_response *out, bool verbose);  // verbose: TLS bilgi satırı
 void http_free(struct http_response *r);
 const char *http_error(void);
+extern const char *http_user_agent;   // istekteki User-Agent (varsayılan curl benzeri; Börü kendini tanıtır)
 void sha256(const void *data, size_t len, uint8_t out[32]);
 void sha256_hex(const void *data, size_t len, char out[65]);
 extern bool anka_ignore_epipe;   // false ise boru kapanınca write programı sonlandırır (SIGPIPE gibi)

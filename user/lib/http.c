@@ -3,6 +3,7 @@
 #include "bearssl.h"
 
 static char http_err[128];
+const char *http_user_agent = "curl/8 (AnkaOS)";
 const char *http_error(void) { return http_err; }
 
 // "http(s)://adres[:port]/yol" -> parçalar
@@ -47,9 +48,10 @@ int http_get(const char *url, struct http_response *out, bool verbose) {
         s = tcp_connect(ip, (uint16_t)port, 5000);
         if (s < 0) { snprintf(http_err, sizeof http_err, "%s:%d bağlanılamadı", host, port); return -1; }
     }
-    char req[512];
-    int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: curl/8 (AnkaOS)\r\n"
-                      "Connection: close\r\n\r\n", path, host);
+    char req[2048];
+    int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n"
+                      "Accept: text/html,text/plain;q=0.9,*/*;q=0.5\r\nAccept-Language: tr,en;q=0.8\r\n"
+                      "Connection: close\r\n\r\n", path, host, http_user_agent);
     if ((tls ? tls_write(req, (size_t)rl) : tcp_send(s, req, (size_t)rl)) < 0) {
         snprintf(http_err, sizeof http_err, "istek gönderilemedi");
         if (tls) tls_close(); else close(s);
