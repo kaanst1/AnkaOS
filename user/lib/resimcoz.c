@@ -38,7 +38,8 @@ static uint32_t getbits(struct bits *b, int n) {
     return v;
 }
 
-struct huff { uint16_t count[16], sym[288]; };
+// fast: sonraki 9 bitle doğrudan arama (sym | uzunluk << 9; 0 = daha uzun kod, yavaş yol)
+struct huff { uint16_t count[16], sym[288], fast[512]; };
 
 static bool build(struct huff *h, const uint8_t *len, int n) {
     uint16_t offs[16];
@@ -50,10 +51,27 @@ static bool build(struct huff *h, const uint8_t *len, int n) {
     offs[1] = 0;
     for (int i = 1; i < 15; i++) offs[i + 1] = (uint16_t)(offs[i] + h->count[i]);
     for (int i = 0; i < n; i++) if (len[i]) h->sym[offs[len[i]]++] = (uint16_t)i;
+    // Kanonik kodlar (MSB önce) → deflate bitleri LSB önce okur: ters çevirip tabloya yay
+    memset(h->fast, 0, sizeof h->fast);
+    uint16_t next[16];
+    int code = 0;
+    for (int l = 1; l < 16; l++) { code = (code + h->count[l - 1]) << 1; next[l] = (uint16_t)code; }
+    for (int i = 0; i < n; i++) {
+        int l = len[i];
+        if (!l) continue;
+        int c = next[l]++;
+        if (l > 9) continue;
+        int r = 0;
+        for (int k = 0; k < l; k++) r |= ((c >> k) & 1) << (l - 1 - k);
+        for (int f = r; f < 512; f += 1 << l) h->fast[f] = (uint16_t)(i | l << 9);
+    }
     return true;
 }
 
 static int decode_sym(struct bits *b, const struct huff *h) {
+    while (b->n < 9 && b->p < b->end) { b->buf |= (uint32_t)*b->p++ << b->n; b->n += 8; }
+    uint16_t e = h->fast[b->buf & 511];
+    if (e && (e >> 9) <= b->n) { b->buf >>= e >> 9; b->n -= e >> 9; return e & 511; }
     int code = 0, first = 0, index = 0;
     for (int len = 1; len < 16; len++) {
         code |= (int)getbits(b, 1);
@@ -73,8 +91,24 @@ static const uint8_t len_extra[29] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2,
 static const uint16_t dist_base[30] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 };
 static const uint8_t dist_extra[30] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 };
 
-// out: en fazla cap bayt; yazılan bayt sayısı ya da -1
-static long inflate(const uint8_t *in, size_t inlen, uint8_t *out, size_t cap) {
+uint32_t crc32(const void *data, size_t n, uint32_t crc) {
+    static uint32_t tab[256];
+    if (!tab[1]) for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        tab[i] = c;
+    }
+    const uint8_t *p = data;
+    crc = ~crc;
+    while (n--) crc = tab[(crc ^ *p++) & 255] ^ (crc >> 8);
+    return ~crc;
+}
+
+// Ham deflate (RFC 1951). out: en fazla cap bayt; yazılan bayt sayısı ya da -1.
+// used: okunan giriş baytı (gzip sonundaki CRC/boyut buradan okunur)
+long inflate_raw(const void *inp, size_t inlen, void *outp, size_t cap, size_t *used) {
+    const uint8_t *in = inp;
+    uint8_t *out = outp;
     struct bits b = { in, in + inlen, 0, 0, false };
     size_t o = 0;
     static struct huff lit, dist;
@@ -83,7 +117,7 @@ static long inflate(const uint8_t *in, size_t inlen, uint8_t *out, size_t cap) {
         last = getbits(&b, 1);
         uint32_t type = getbits(&b, 2);
         if (type == 0) {                                    // saklanmış blok
-            b.buf = 0; b.n = 0;                             // bayt sınırına hizala
+            b.p -= b.n / 8; b.buf = 0; b.n = 0;             // bayt sınırına hizala (önden okunan tam baytlar geri)
             if (b.end - b.p < 4) return -1;
             uint16_t len = le16(b.p), nlen = le16(b.p + 2);
             b.p += 4;
@@ -141,6 +175,7 @@ static long inflate(const uint8_t *in, size_t inlen, uint8_t *out, size_t cap) {
             for (size_t i = 0; i < len; i++, o++) out[o] = out[o - d];
         }
     } while (!last && !b.bad);
+    if (used) *used = (size_t)(b.p - in) - (size_t)(b.n / 8);
     return b.bad ? -1 : (long)o;
 }
 
@@ -209,7 +244,7 @@ static bool load_png(const uint8_t *d, size_t n, struct anka_image *im) {
     uint8_t *raw = malloc(raw_len);
     if (!raw) { free(z); return fail("bellek yetersiz"); }
     if (zlen < 6 || (z[0] & 0x0F) != 8) { free(z); free(raw); return fail("PNG sıkıştırması zlib değil"); }
-    long got = inflate(z + 2, zlen - 2, raw, raw_len);
+    long got = inflate_raw(z + 2, zlen - 2, raw, raw_len, NULL);
     free(z);
     if (got != (long)raw_len) { free(raw); return fail("PNG verisi açılamadı (bozuk ya da eksik)"); }
     // Satır filtreleri (yerinde)

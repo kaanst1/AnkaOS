@@ -209,7 +209,9 @@ int unsetenv(const char *name);
 long env_list(char *buf, size_t size);                      // "AD=değer\0..." blok; toplam uzunluk
 int set_stdin(int h);                                     // okuma ucu ya da -1: klavye; önceki değeri döner
 long clip_set(const char *text, size_t len);               // sistem panosuna yaz (UTF-8)
-char *clip_get(size_t *len);                               // panonun kopyası (malloc, NUL ile biter) ya da boşsa NULL
+char *clip_get(size_t *len);
+long inflate_raw(const void *in, size_t inlen, void *out, size_t cap, size_t *used);  // deflate açar; bayt ya da -1
+uint32_t crc32(const void *data, size_t n, uint32_t crc);   // ilk çağrıda crc = 0                               // panonun kopyası (malloc, NUL ile biter) ya da boşsa NULL
 long child_wait(uint32_t ms);                             // en fazla ms bekle; bir çocuk bitince hemen döner
 int set_stderr(int h);                                    // -1: ekran, -2: stdout'u izle (2>&1); çocuklar devralır
 bool ctrl_c_pressed(void);

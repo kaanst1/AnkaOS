@@ -122,7 +122,11 @@ pencere bir programınsa klavye ona gider, fare tıklama/sürükleme olayları g
   kaydırılabilir, ilerleme KB olarak görünür, Esc ya da X durdurur),
   UTF-8/Windows-1254, **resimler** (PNG/JPEG; görünenler önce, arka planda yüklenir, sayfa kaydırılabilir kalır).
   HTML'i betik ve CSS olmadan dizer (başlık, paragraf, liste, alıntı, pre/code, tablo satırı,
-  kalın/eğik/altı çizili; menüler (`<nav>`, açılır listeler) tek paragrafa toplanır). `boru -m adres` sayfayı terminale metin olarak yazar.
+  kalın/eğik/altı çizili; menüler (`<nav>`, açılır listeler) tek paragrafa toplanır). Gösterilemeyen dosyalar (zip,
+  program...) **`/ev/indirilenler`'e indirilir**. `boru -m adres` sayfayı terminale metin olarak yazar.
+- `acar [-l] arşiv [hedef]`: **Açar** arşiv açıcı — zip (saklı/deflate), tar (ustar, pax ve GNU uzun adlar), tar.gz/.tgz,
+  tek dosyalık .gz. Varsayılan hedef arşivin yanında aynı adlı klasör (varsa "ad (2)"); CRC32 denetlenir, `..` içeren ve
+  mutlak yollar dışarı yazılmaz, 63 bayttan uzun adlar kısaltılır. Dosyalar'da arşive **Enter** açar ve klasörüne girer.
 - `resim <dosya>`: resim görüntüleyici — PNG (gri/RGB/RGBA/paletli, kendi zlib açıcısıyla), **JPEG** (temel; kendi
   çözücüsü, tamsayı IDCT), BMP (24/32 bit), PPM (çözücüler `user/lib/resimcoz.c`, Börü ile ortak); +/- yakınlaştır, 0 sığdır, oklar kaydır, PgDn/PgUp klasördeki sonraki resim. Örnek: `/belgeler/resimler/gun_batimi.png`.
 - `piyano`: iki oktav piyano (fare ya da a s d f g h j k l ş i / w e t y u o p).
@@ -261,7 +265,7 @@ AHCI denetleyicisinin ham durumunu gösterir.
 | `tools/anka_test.py` | Otomatik test paketi (`make test`) |
 | `kernel/src/settings.c` | Kalıcı ayarlar (`/sistem/ayarlar.txt`, `ayar` komutu, `SYS_SETTING`) |
 | `user/lib/http.c` | HTTP/HTTPS GET + SHA-256 (`getir`, `kur`, Börü ortak; `net_progress` bekleme kancası) |
-| `user/lib/resimcoz.c` | Resim çözücüler: PNG, JPEG (temel), BMP, PPM (`resim` ve Börü ortak) |
+| `user/lib/resimcoz.c` | Resim çözücüler: PNG, JPEG (temel), BMP, PPM; `inflate_raw` (tablolu deflate) ve `crc32` (`acar` da kullanır) |
 | `user/lib/zamanlama.c` | Zamanlanmış görevler: cron ayrıştırma, sonraki zaman, görev dosyası (`zamanla` ve Ayarlar ortak) |
 | `paketler/` | `kur` ile kurulan programlar: kaynak (`kaynak/`), ikili dosyalar, `dizin.txt` (`make paketler`) |
 | `kernel/src/gdt.c` | GDT + TSS (double fault için ayrı IST stack) |
@@ -347,7 +351,8 @@ AHCI denetleyicisinin ham durumunu gösterir.
 - [x] Gerçek donanıma hazırlık: UEFI + USB'den açılış (QEMU'da test), disk koruması, AHCI başlatma
 - [x] Çok çekirdek: programlar tüm çekirdeklerde (BKL, çekirdek başına GDT/TSS, tick IPI'ları), `coklu`, `yuk`
 - [x] HTTPS: BearSSL ile TLS 1.2, sertifika doğrulamalı (`getir https://...`, `hava`)
-- [x] Web tarayıcısı: Börü (sekmeler, adres çubuğu, geçmiş, HTML dizgisi, formlar, sayfada bul, resimler)
+- [x] Web tarayıcısı: Börü (sekmeler, adres çubuğu, geçmiş, HTML dizgisi, formlar, sayfada bul, resimler, indirme)
+- [x] Arşiv açıcı: Açar (zip, tar, tar.gz, gz)
 - [x] Fare tekerleği (PS/2 IntelliMouse ve USB): Börü, Düzenle, Dosyalar
 - [x] FAT32 ikinci disk (/fat): uzun Türkçe adlar, Mac ile karşılıklı uyumlu
 - [x] Ağ: e1000e, TCP/IP (ARP/IP/ICMP/UDP/DHCP/DNS/TCP), `ping`, `dns`, `getir`; Mark ağ üzerinden

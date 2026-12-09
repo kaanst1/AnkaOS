@@ -101,10 +101,18 @@ static bool ends_with(const char *s, const char *suf) {
 }
 
 static bool is_image(const char *n) {
-    static const char *ext[] = { ".bmp", ".BMP", ".png", ".PNG", ".ppm", ".PPM" };
-    for (int i = 0; i < 6; i++) if (ends_with(n, ext[i])) return true;
+    static const char *ext[] = { ".bmp", ".BMP", ".png", ".PNG", ".ppm", ".PPM", ".jpg", ".JPG", ".jpeg", ".JPEG" };
+    for (int i = 0; i < 10; i++) if (ends_with(n, ext[i])) return true;
     return false;
 }
+
+static const char *archive_ext(const char *n) {
+    static const char *ext[] = { ".tar.gz", ".tgz", ".tar", ".zip", ".gz", ".TAR.GZ", ".TGZ", ".TAR", ".ZIP", ".GZ" };
+    for (int i = 0; i < 10; i++) if (ends_with(n, ext[i]) && strlen(n) > strlen(ext[i])) return ext[i];
+    return NULL;
+}
+
+static void unique_target(char *out, size_t n, const char *dir, const char *name);
 
 static void open_selected(void) {
     if (!n_ent) return;
@@ -117,6 +125,21 @@ static void open_selected(void) {
         char *argv[] = { e->name };
         pid = spawn(p, argv, 1);
         snprintf(msg, sizeof msg, pid < 0 ? "Başlatılamadı: %s" : "Başlatıldı: %s (çıktısı terminalde)", e->name);
+    } else if (archive_ext(e->name)) {                           // arşiv: yanına aç (Açar), klasöre gir
+        char bn[128], target[192];
+        snprintf(bn, sizeof bn, "%.*s", (int)(strlen(e->name) - strlen(archive_ext(e->name))), e->name);
+        unique_target(target, sizeof target, cwd, bn);
+        const char *x = archive_ext(e->name);
+        bool single = !strcmp(x, ".gz") || !strcmp(x, ".GZ");           // tek dosya: klasöre değil yanına
+        char *argv[] = { "acar", p, target };
+        pid = spawn("/bin/acar", argv, single ? 2 : 3);
+        long code = pid < 0 ? -1 : wait_pid(pid, true);
+        char an[128];
+        snprintf(an, sizeof an, "%s", e->name);                 // load/go ent'i yeniden doldurur
+        if (code == 0 && single) { load(); snprintf(msg, sizeof msg, "Açıldı: %s", an); }
+        else if (code == 0) { go(target); snprintf(msg, sizeof msg, "Açıldı: %s", an); }
+        else { load(); snprintf(msg, sizeof msg, pid < 0 ? "Açar başlatılamadı" : "Arşiv açılamadı ya da eksik açıldı (ayrıntı terminalde)"); }
+        return;
     } else if (is_image(e->name)) {                              // resim: görüntüleyicide aç
         char *argv[] = { "resim", p };
         pid = spawn("/bin/resim", argv, 2);

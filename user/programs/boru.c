@@ -1074,9 +1074,12 @@ static const char *page_yardim =
     "<li><b>Ctrl+Tab</b>: sonraki sekme, <b>Tab / Shift+Tab</b>: sonraki / önceki form kutusu</li><li><b>Ctrl+R</b>: yenile, <b>Backspace</b>: geri</li>"
     "<li><b>Oklar, PgUp/PgDn, boşluk, Home/End, fare tekerleği</b>: kaydır</li>"
     "<li><b>Ctrl+F</b>: sayfada bul (Enter / aşağı ok: sonraki, yukarı ok: önceki, Esc: kapat)</li>"
-    "<li>Form kutusuna tıkla, yaz, <b>Enter</b>: gönder (GET)</li></ul>"
-    "<h3>Sınırlar</h3><p>Börü HTML'i betik (JavaScript) ve stil (CSS) olmadan gösterir; resimler yerine "
-    "açıklamaları yazılır. Bağlantılar HTTP/1.0 ile, HTTPS'te TLS 1.2 ile açılır.</p>"
+    "<li>Form kutusuna tıkla, yaz, <b>Enter</b>: gönder (GET)</li>"
+    "<li>Fareyle sürükle: yazı seç, <b>Ctrl+C</b>: kopyala (seçim yoksa adres), <b>Ctrl+V</b>: yapıştır</li></ul>"
+    "<h3>İndirme</h3><p>Gösterilemeyen dosyalar (zip, program, PDF...) <code>/ev/indirilenler</code>'e kaydedilir. "
+    "Arşivleri Dosyalar'da <b>Enter</b> ya da terminalde <code>acar</code> açar.</p>"
+    "<h3>Sınırlar</h3><p>Börü HTML'i betik (JavaScript) ve stil (CSS) olmadan gösterir. Resimlerden PNG ve JPEG "
+    "görünür (SVG, GIF ve WebP yerine açıklamaları yazılır). Bağlantılar HTTP/1.0 ile, HTTPS'te TLS 1.2 ile açılır.</p>"
     "<p>Yerel dosya: adres çubuğuna <code>/belgeler/sayfa.html</code> gibi bir yol yaz.</p></body></html>";
 
 static void error_page(struct doc *d, const char *url, const char *msg) {
@@ -1085,6 +1088,61 @@ static void error_page(struct doc *d, const char *url, const char *msg) {
     snprintf(html, sizeof html, "<html><head><title>%s</title></head><body><h1>Bu siteye ulaşılamıyor</h1>"
              "<p><b>%s</b> açılamadı.</p><p>%s</p><p>Adresi kontrol et ya da <b>Ctrl+R</b> ile yeniden dene.</p></body></html>",
              host, host, msg);
+    layout(d, html, strlen(html), url, PAGE_W, false);
+}
+
+static bool header(const char *raw, const char *body, const char *name, char *out, size_t n);
+
+// Gösterilemeyen dosya: /ev/indirilenler'e kaydet (Chrome gibi), sonucu bir sayfada göster
+#define DL_DIR "/ev/indirilenler"
+static void save_download(struct doc *d, const char *url, const struct http_response *r, const char *ctype) {
+    char name[96] = "", hv[256];
+    if (header(r->raw, r->body, "content-disposition", hv, sizeof hv)) {      // filename="ad.zip"
+        char *f = strstr(hv, "filename=");
+        if (f) {
+            f += 9;
+            if (*f == '"') f++;
+            size_t k = 0;
+            while (*f && *f != '"' && *f != ';' && k + 1 < sizeof name) name[k++] = *f++;
+            name[k] = 0;
+        }
+    }
+    if (!name[0]) {                                                          // adresin son parçası
+        const char *e = url, *b;
+        while (*e && *e != '?' && *e != '#') e++;
+        b = e;
+        while (b > url && b[-1] != '/') b--;
+        if (b > url + 8 && e > b) snprintf(name, sizeof name, "%.*s", (int)(e - b), b);
+    }
+    for (char *c = name; *c; c++)
+        if (!((unsigned char)*c >= 0x80 || (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || strchr(".-_ ()+", *c))) *c = '_';
+    if (!name[0] || name[0] == '.') snprintf(name, sizeof name, "indirilen");
+    mkdir(DL_DIR, true);
+    char path[192];
+    snprintf(path, sizeof path, DL_DIR "/%s", name);
+    struct anka_stat st;
+    const char *dot = strrchr(name, '.');
+    for (int i = 2; stat(path, &st) == 0 && i < 1000; i++) {                 // "ad (2).zip"
+        if (dot && dot != name) snprintf(path, sizeof path, DL_DIR "/%.*s (%d)%s", (int)(dot - name), name, i, dot);
+        else snprintf(path, sizeof path, DL_DIR "/%s (%d)", name, i);
+    }
+    bool ok = file_write(path, r->body, r->len, false) >= 0;
+    char html[1400];
+    size_t pl = strlen(path);
+    bool arch = (pl > 4 && !strcmp(path + pl - 4, ".zip")) || (pl > 3 && !strcmp(path + pl - 3, ".gz")) ||
+                (pl > 4 && (!strcmp(path + pl - 4, ".tgz") || !strcmp(path + pl - 4, ".tar")));
+    if (ok) {
+        unsigned long kb = (unsigned long)(r->len + 1023) / 1024;
+        snprintf(html, sizeof html, "<html><head><title>İndirildi: %s</title></head><body><h1>İndirildi</h1>"
+                 "<p><b>%s</b> (%lu KB, %s)</p><p>Kaydedildiği yer: <code>%s</code></p>%s"
+                 "<p>Dosyalar'da: <code>" DL_DIR "</code></p></body></html>",
+                 name, name, kb, ctype, path,
+                 arch ? "<p>Bu bir arşiv: Dosyalar'da üzerine gelip <b>Enter</b>'a bas ya da terminalde <code>acar dosya</code>.</p>" : "");
+        eprintf("boru: indirildi: %s (%lu bayt)\n", path, (unsigned long)r->len);
+    } else {
+        snprintf(html, sizeof html, "<html><head><title>İndirilemedi</title></head><body><h1>İndirilemedi</h1>"
+                 "<p><code>%s</code> yazılamadı (disk dolu ya da salt okunur olabilir).</p></body></html>", path);
+    }
     layout(d, html, strlen(html), url, PAGE_W, false);
 }
 
@@ -1164,12 +1222,10 @@ static bool fetch(const char *url, struct doc *d, char *final, size_t fn, int wi
         header(r.raw, r.body, "content-type", ctype, sizeof ctype);
         for (char *c = ctype; *c; c++) *c = lower(*c);
         bool html = strstr(ctype, "html") != NULL, plain = starts(ctype, "text/") && !html;
-        if (!html && !plain) {
-            char msg[200];
-            snprintf(msg, sizeof msg, "Bu dosya türü gösterilemiyor (%s, %lu bayt). Kaydetmek için terminalde: getir adres dosya",
-                     ctype, (unsigned long)r.len);
-            error_page(d, cur, msg);
-            copy(d->title, cur, sizeof d->title);
+        if (!html && !plain && r.status < 400) {
+            save_download(d, cur, &r, ctype);
+        } else if (!html && !plain) {
+            error_page(d, cur, r.status_line);
         } else {
             size_t ul; char *u = to_utf8(r.body, r.len, &ul);
             layout(d, u ? u : r.body, u ? ul : r.len, cur, width, plain);

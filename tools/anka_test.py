@@ -1347,6 +1347,28 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         f.write('<title>Resimler</title><p>Önce <img src="kirmizi.jpg" width="160" height="100" alt="kırmızı"> sonra</p>'
                 '<p><a href="index.html"><img src="/mavi.png" alt="mavi"></a> <img src="yok.png" alt="kayıp"></p>'
                 '<p><img src="x.svg" alt="vektör"> <img src="iz.gif" width="1" height="1"></p>')
+    # Arşivler (Açar): zip (deflate + saklı + klasör + kaçış denemesi), tar.gz (pax uzun ad), tar, tek .gz
+    import zipfile, tarfile, gzip, io
+    metin = "".join(f"{i}. satır: Açar arşiv denemesi ğüşıöç\n" for i in range(8000))
+    rnd = os.urandom(150 * 1024)
+    with zipfile.ZipFile(os.path.join(www, "paket.zip"), "w") as z:
+        z.writestr("benioku.txt", "Merhaba arşiv\n", zipfile.ZIP_DEFLATED)
+        z.writestr("klasör/iç içe/şiir.txt", metin, zipfile.ZIP_DEFLATED)
+        z.writestr("klasör/rastgele.bin", rnd, zipfile.ZIP_STORED)
+        z.writestr("boş/", "")
+        z.writestr("../kacak.txt", "kaçmamalı", zipfile.ZIP_DEFLATED)
+    uzun = "uzun_" + "a" * 120 + ".txt"
+    with tarfile.open(os.path.join(www, "yedek.tar.gz"), "w:gz", format=tarfile.PAX_FORMAT) as tf:
+        for name, data in ((f"yedek/{uzun}", b"uzun ad\n"), ("yedek/veri.txt", metin.encode()), ("yedek/rastgele.bin", rnd)):
+            ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+    with tarfile.open(os.path.join(www, "duz.tar"), "w", format=tarfile.GNU_FORMAT) as tf:
+        ti = tarfile.TarInfo("a/b.txt"); ti.size = 3; tf.addfile(ti, io.BytesIO(b"abc"))
+    with open(os.path.join(www, "tek.txt.gz"), "wb") as f:
+        f.write(gzip.compress(metin.encode()))
+    with open(os.path.join(www, "bozuk.zip"), "wb") as f:
+        zb = open(os.path.join(www, "paket.zip"), "rb").read()
+        i = zb.index(b"rastgele.bin") + 12 + 30 + 5000                     # saklı verinin ortası
+        f.write(zb[:i] + bytes([zb[i] ^ 0xFF]) + zb[i + 1:])
     with open(os.path.join(www, "eski.html"), "wb") as f:
         f.write("<p>Türkçe şğıİ eski kodlama</p>".encode("cp1254"))
     srv = FileServer(www)
@@ -1391,6 +1413,34 @@ metin; &lt;etiket&gt; &#304;stanbul &ccedil; &mdash; “tırnak” café</p>
         expect(re.search(r"Önce \[kırmızı\] {10,}sonra", out), f"resim kutusu 160 px yer kaplamalı:\n{out}")
         expect_in("[mavi][1] [kayıp]", out)
         expect_in("[vektör]", out)
+        # Açar + Börü indirme: gösterilemeyen dosya /ev/indirilenler'e kaydedilir
+        out = vm.run(f"boru -m {base}/paket.zip", 30)
+        expect_in("İndirildi", out)
+        expect_in("/ev/indirilenler/paket.zip", out)
+        out = vm.run("acar /ev/indirilenler/paket.zip", 30, ok_errors=True)
+        expect_in("açıldı: 3 dosya, 1 klasör", out)
+        expect_in("atlandı (güvensiz yol): ../kacak.txt", out)
+        expect_in("Merhaba arşiv", vm.run("oku /ev/indirilenler/paket/benioku.txt"))
+        expect_in(f"8000 satır, {len(metin.split())} kelime, {len(metin)} karakter ({len(metin.encode())} bayt)",
+                  vm.run("oku '/ev/indirilenler/paket/klasör/iç içe/şiir.txt' | say"))
+        expect_in("153600 bayt", vm.run("oku /ev/indirilenler/paket/klasör/rastgele.bin | say"))
+        expect("kacak" not in vm.run("ls /ev/indirilenler"), "../ girdisi dışarı yazıldı")
+        expect_in("paket (2)", vm.run("acar /ev/indirilenler/paket.zip", 30, ok_errors=True))
+        vm.run(f"getir {base}/yedek.tar.gz /ev/yedek.tar.gz", 30)
+        expect_in("3 dosya", vm.run("acar -l /ev/yedek.tar.gz", 30))
+        expect_in("açıldı: 3 dosya", vm.run("acar /ev/yedek.tar.gz /ev/y", 30))
+        expect_in("uzun ad", vm.run(f"oku /ev/y/yedek/{uzun[:58]}~.txt"))
+        expect_in(f"({len(metin.encode())} bayt)", vm.run("oku /ev/y/yedek/veri.txt | say"))
+        vm.run(f"getir {base}/duz.tar /ev/duz.tar", 30)
+        vm.run("acar /ev/duz.tar", 30)
+        expect_in("abc", vm.run("oku /ev/duz/a/b.txt"))
+        vm.run(f"getir {base}/tek.txt.gz /ev/tek.txt.gz", 30)
+        expect_in("açıldı: 1 dosya", vm.run("acar /ev/tek.txt.gz", 30))
+        expect_in(f"({len(metin.encode())} bayt)", vm.run("oku /ev/tek.txt | say"))
+        vm.run(f"getir {base}/bozuk.zip /ev/bozuk.zip", 30)
+        out = vm.run("acar /ev/bozuk.zip; echo kod=$?", 30, ok_errors=True)
+        expect_in("CRC hatası: klasör/rastgele.bin", out)
+        expect_in("kod=1", out)
         expect_in("Türkçe şğıİ eski kodlama", vm.run(f"boru -m {base}/eski.html", 30))
         expect_in("Bu siteye ulaşılamıyor", vm.run("boru -m http://10.0.2.2:1/", 30))
         expect_in("Börü", vm.run("boru -m boru:yeni", 30))
