@@ -317,7 +317,7 @@ struct sse_state {
     size_t line_len;
     char event[8192];
     size_t event_len;
-    bool got_token, error;
+    bool got_token, error, done;   // done: sunucu "[DONE]" gönderdi
     char *answer;
     size_t answer_len, answer_cap;
 };
@@ -325,6 +325,12 @@ struct sse_state {
 static void sse_event(struct sse_state *st) {
     st->event[st->event_len] = '\0';
     const char *t = st->event;
+    // Mark cevabın bittiğini bildirdi (2026-12-29'dan beri): yazdırma, okumayı bitir.
+    if (t[0] == '[' && t[1] == 'D' && t[2] == 'O' && t[3] == 'N' && t[4] == 'E' && t[5] == ']' && !t[6]) {
+        st->done = true;
+        st->event_len = 0;
+        return;
+    }
     if (!st->got_token) {      // "düşünüyor..." yazısını kaldır, "Mark: " yaz
         st->got_token = true;
         for (const char *p = "Mark düşünüyor..."; *p; ) { utf8_next(&p); console_putc('\b'); }
@@ -496,6 +502,7 @@ static bool http_ask(const char *question) {
             if (status != 200) { failed = true; break; }
         }
         feed(st, buf + off, (size_t)r - off);
+        if (st->done) break;                        // [DONE]: kapanmayı bekleme
     }
     tcp_close(c);
     if (st->line_len) sse_line(st);
